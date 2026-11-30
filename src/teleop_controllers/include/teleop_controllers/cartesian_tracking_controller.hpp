@@ -4,7 +4,7 @@
 #include "teleop_controllers/torque_controller.hpp"
 
 namespace teleop_controllers {
-struct CartesianPdParameters {
+struct CartesianTrackingParameters {
   double lambda_translation{50}, lambda_rotation{40};
   double gain_translation{20}, gain_rotation{2.5};
   bool cartesian_wrench_limits_enabled{false};
@@ -16,9 +16,9 @@ struct CartesianPdParameters {
   bool valid() const noexcept;
 };
 
-class CartesianPdController final : public TorqueController {
+class CartesianTrackingController final : public TorqueController {
  public:
-  explicit CartesianPdController(const CartesianPdParameters& parameters)
+  explicit CartesianTrackingController(const CartesianTrackingParameters& parameters)
       : p_(parameters) {
     lambda_ << p_.lambda_translation, p_.lambda_translation, p_.lambda_translation,
         p_.lambda_rotation, p_.lambda_rotation, p_.lambda_rotation;
@@ -30,7 +30,7 @@ class CartesianPdController final : public TorqueController {
   void reset(const ArmState&) noexcept override { elapsed_ = 0; }
 
  private:
-  CartesianPdParameters p_;
+  CartesianTrackingParameters p_;
   Vector6 lambda_, gain_;
   double elapsed_{0};
 };

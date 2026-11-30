@@ -31,7 +31,7 @@
 #include "cbf_diagnostics.hpp"
 #include "cbf_safety_filter/safety_filter.hpp"
 #include "hardware_startup.hpp"
-#include "teleop_controllers/cartesian_pd_controller.hpp"
+#include "teleop_controllers/cartesian_tracking_controller.hpp"
 #include "teleop_controllers/controller_manager.hpp"
 #include "teleop_controllers/damping_controller.hpp"
 #include "teleop_controllers/franka_model.hpp"
@@ -117,6 +117,8 @@ struct CbfDiagnostic {
   double model_acquisition_us{0};
   bool actual_command_verified{false};
   bool held_local_correction_verified{false};
+  bool protective_recovery_probe{false};
+  int protective_verified_hold_cycles{0};
   bool inter_arm_enabled{false}, peer_valid{false};
   uint64_t peer_state_ns{0};
   double peer_age_us{0};
@@ -209,35 +211,35 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     const auto home_button = controller_id == "left" ? "x" : "a";
     const double trigger_release = parameter(node, "trigger_release", .25);
     ft::ManagerParameters p;
-    ft::CartesianPdParameters pd;
-    pd.lambda_translation =
-        parameter(node, "lambda_translation", pd.lambda_translation);
-    pd.lambda_rotation = parameter(node, "lambda_rotation", pd.lambda_rotation);
-    pd.gain_translation = parameter(node, "gain_translation", pd.gain_translation);
-    pd.gain_rotation = parameter(node, "gain_rotation", pd.gain_rotation);
+    ft::CartesianTrackingParameters tracking_parameters;
+    tracking_parameters.lambda_translation =
+        parameter(node, "lambda_translation", tracking_parameters.lambda_translation);
+    tracking_parameters.lambda_rotation = parameter(node, "lambda_rotation", tracking_parameters.lambda_rotation);
+    tracking_parameters.gain_translation = parameter(node, "gain_translation", tracking_parameters.gain_translation);
+    tracking_parameters.gain_rotation = parameter(node, "gain_rotation", tracking_parameters.gain_rotation);
     const auto home = parameter<std::vector<double>>(
         node, "home_joint_position", std::vector<double>(local::kHome.begin(), local::kHome.end()));
     if (home.size() != 7)
       throw std::invalid_argument("home_joint_position requires seven values");
-    pd.home_joint_position = Eigen::Map<const ft::Vector7>(home.data());
-    pd.nullspace_stiffness =
-        parameter(node, "nullspace_stiffness", pd.nullspace_stiffness);
-    pd.nullspace_damping = parameter(node, "nullspace_damping", pd.nullspace_damping);
-    pd.nullspace_joint_limit_gain =
-        parameter(node, "nullspace_joint_limit_gain", pd.nullspace_joint_limit_gain);
-    pd.nullspace_joint_limit_margin =
-        parameter(node, "nullspace_joint_limit_margin", pd.nullspace_joint_limit_margin);
-    pd.nullspace_max_torque =
-        parameter(node, "nullspace_max_torque", pd.nullspace_max_torque);
-    pd.nullspace_ramp_seconds =
-        parameter(node, "nullspace_ramp_seconds", pd.nullspace_ramp_seconds);
+    tracking_parameters.home_joint_position = Eigen::Map<const ft::Vector7>(home.data());
+    tracking_parameters.nullspace_stiffness =
+        parameter(node, "nullspace_stiffness", tracking_parameters.nullspace_stiffness);
+    tracking_parameters.nullspace_damping = parameter(node, "nullspace_damping", tracking_parameters.nullspace_damping);
+    tracking_parameters.nullspace_joint_limit_gain =
+        parameter(node, "nullspace_joint_limit_gain", tracking_parameters.nullspace_joint_limit_gain);
+    tracking_parameters.nullspace_joint_limit_margin =
+        parameter(node, "nullspace_joint_limit_margin", tracking_parameters.nullspace_joint_limit_margin);
+    tracking_parameters.nullspace_max_torque =
+        parameter(node, "nullspace_max_torque", tracking_parameters.nullspace_max_torque);
+    tracking_parameters.nullspace_ramp_seconds =
+        parameter(node, "nullspace_ramp_seconds", tracking_parameters.nullspace_ramp_seconds);
     p.reference_linear_speed = parameter(node, "reference_linear_speed", p.reference_linear_speed);
     p.reference_shaping_enabled =
         parameter(node, "reference_shaping_enabled", p.reference_shaping_enabled);
     p.tracking_protection_enabled =
         parameter(node, "tracking_protection_enabled", p.tracking_protection_enabled);
-    pd.cartesian_wrench_limits_enabled = parameter(
-        node, "cartesian_wrench_limits_enabled", pd.cartesian_wrench_limits_enabled);
+    tracking_parameters.cartesian_wrench_limits_enabled = parameter(
+        node, "cartesian_wrench_limits_enabled", tracking_parameters.cartesian_wrench_limits_enabled);
     p.reference_angular_speed =
         parameter(node, "reference_angular_speed", p.reference_angular_speed);
     p.reference_linear_acceleration =
@@ -248,25 +250,25 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         parameter(node, "tracking_position_limit", p.tracking_position_limit);
     p.tracking_orientation_limit =
         parameter(node, "tracking_orientation_limit", p.tracking_orientation_limit);
-    pd.cartesian_force_limit =
-        parameter(node, "cartesian_force_limit", pd.cartesian_force_limit);
-    pd.cartesian_moment_limit =
-        parameter(node, "cartesian_moment_limit", pd.cartesian_moment_limit);
+    tracking_parameters.cartesian_force_limit =
+        parameter(node, "cartesian_force_limit", tracking_parameters.cartesian_force_limit);
+    tracking_parameters.cartesian_moment_limit =
+        parameter(node, "cartesian_moment_limit", tracking_parameters.cartesian_moment_limit);
     const auto control_law =
-        parameter<std::string>(node, "cartesian_control_law", "cartesian_pd");
-    if (control_law != "cartesian_pd" && control_law != "inverse_dynamics")
+        parameter<std::string>(node, "cartesian_control_law", "cartesian_tracking");
+    if (control_law != "cartesian_tracking" && control_law != "inverse_dynamics")
       throw std::invalid_argument(
-          "cartesian_control_law must be cartesian_pd/inverse_dynamics");
+          "cartesian_control_law must be cartesian_tracking/inverse_dynamics");
     ft::InverseDynamicsParameters inverse;
-    inverse.common = pd;
+    inverse.common = tracking_parameters;
     const auto stiffness =
         parameter<std::vector<double>>(node, "inverse_dynamics_stiffness",
-                                       {pd.lambda_translation * pd.gain_translation,
-                                        pd.lambda_translation * pd.gain_translation,
-                                        pd.lambda_translation * pd.gain_translation,
-                                        pd.lambda_rotation * pd.gain_rotation,
-                                        pd.lambda_rotation * pd.gain_rotation,
-                                        pd.lambda_rotation * pd.gain_rotation});
+                                       {tracking_parameters.lambda_translation * tracking_parameters.gain_translation,
+                                        tracking_parameters.lambda_translation * tracking_parameters.gain_translation,
+                                        tracking_parameters.lambda_translation * tracking_parameters.gain_translation,
+                                        tracking_parameters.lambda_rotation * tracking_parameters.gain_rotation,
+                                        tracking_parameters.lambda_rotation * tracking_parameters.gain_rotation,
+                                        tracking_parameters.lambda_rotation * tracking_parameters.gain_rotation});
     inverse.damping_ratio = parameter(node, "inverse_dynamics_damping_ratio", 1.0);
     const auto posture_k = parameter<std::vector<double>>(
         node, "inverse_dynamics_nullspace_stiffness", std::vector<double>(7, 10.));
@@ -293,7 +295,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     p.uncertainty_ns = static_cast<uint64_t>(uncertainty * 1e6);
     p.future_ns = static_cast<uint64_t>(future * 1e6);
     p.torque_limits = Eigen::Map<const ft::Vector7>(limits.data());
-    if (!p.valid() || !pd.valid() || frame.empty() ||
+    if (!p.valid() || !tracking_parameters.valid() || frame.empty() ||
         (backend != "mock" && backend != "hardware") ||
         (controller_id != "left" && controller_id != "right") || !std::isfinite(trigger_release) ||
         trigger_release < 0 || trigger_release >= .75)
@@ -343,7 +345,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
                 "maximum_torque_rate_Nm_s=%.6g",
                 scales.torque, scales.torque_rate, maximum_torque_rate);
     ft::HomingParameters hp;
-    hp.home_joint_position = pd.home_joint_position;
+    hp.home_joint_position = tracking_parameters.home_joint_position;
     hp.speed_factor = parameter(node, "homing_speed_factor", hp.speed_factor);
     hp.completion_timeout = parameter(node, "homing_timeout_seconds", hp.completion_timeout);
     hp.stop_duration = parameter(node, "homing_stop_duration_seconds", hp.stop_duration);
@@ -363,8 +365,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     hp.future_ns = p.future_ns;
     if (!hp.valid())
       throw std::invalid_argument("invalid homing parameters");
-    ft::CartesianPdController cartesian(pd);
-    ft::OrientationOnlyController orientation_only(pd);
+    ft::CartesianTrackingController cartesian(tracking_parameters);
+    ft::OrientationOnlyController orientation_only(tracking_parameters);
     ft::InverseDynamicsController inverse_cartesian(inverse);
     ft::InverseDynamicsController inverse_orientation(inverse);
     ft::PositionHoldParameters hold;
@@ -382,7 +384,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     if (!hold.valid())
       throw std::invalid_argument("invalid position hold gains or stiffness ramp");
     ft::PositionHoldController position_hold(hold);
-    ft::DampingController damping(pd.gain_translation, pd.gain_rotation);
+    ft::DampingController damping(tracking_parameters.gain_translation, tracking_parameters.gain_rotation);
     const bool inverse_selected = control_law == "inverse_dynamics";
     ft::TorqueController& teleoperation =
         inverse_selected ? static_cast<ft::TorqueController&>(inverse_cartesian) : cartesian;
@@ -408,11 +410,12 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     local::SpscQueue<MotionDiagnostic, 4> motion_diagnostics;
     std::unique_ptr<local::SpscQueue<CbfDiagnostic>> cbf_diagnostics;
     std::unique_ptr<ft::CbfTerminalSnapshot> terminal_snapshot;
+    std::unique_ptr<local::SpscQueue<ft::CbfTerminalSnapshot, 8>> terminal_events;
     std::atomic<uint64_t> cbf_drops{0};
-    std::atomic<bool> terminal_snapshot_pending{false};
     if (cbf_filter) {
       cbf_diagnostics = std::make_unique<local::SpscQueue<CbfDiagnostic>>();
       terminal_snapshot = std::make_unique<ft::CbfTerminalSnapshot>();
+      terminal_events = std::make_unique<local::SpscQueue<ft::CbfTerminalSnapshot, 8>>();
     }
     local::LatestSnapshot<PoseFeedback> feedback;
     auto tracking_queue = std::make_unique<local::SpscQueue<ft::TrackingSnapshot, 1024>>();
@@ -550,7 +553,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
                                            now >= sample.state_ns ? now - sample.state_ns : 0));
       publisher->publish(
           ft::tracking_message(sample, frame, stamp, torque_limits, maximum_torque_rate,
-                               tracking_drops.load(std::memory_order_relaxed), pd));
+                               tracking_drops.load(std::memory_order_relaxed), tracking_parameters));
     };
     // The mapper's freshness gate needs a current pose even when a reliable
     // status publisher blocks. Keep this small best-effort path with input;
@@ -598,9 +601,10 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       cbf_timer = node->create_wall_timer(
           std::chrono::milliseconds(10),
           [&] {
-            if (terminal_snapshot_pending.exchange(false, std::memory_order_acq_rel)) {
+            ft::CbfTerminalSnapshot terminal_event;
+            while (terminal_events->pop(terminal_event)) {
               std::ostringstream json;
-              ft::write_cbf_terminal_snapshot(json, *terminal_snapshot, dynamics.fingerprint());
+              ft::write_cbf_terminal_snapshot(json, terminal_event, dynamics.fingerprint());
               const auto payload = json.str();
               RCLCPP_ERROR(node->get_logger(), "CBF_PROTECTIVE_STOP_SNAPSHOT %s",
                            payload.c_str());
@@ -632,6 +636,9 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
                    << (sample.actual_command_verified ? "true" : "false")
                    << ",\"held_local_correction_verified\":"
                    << (sample.held_local_correction_verified ? "true" : "false")
+                   << ",\"protective_recovery_probe\":"
+                   << (sample.protective_recovery_probe ? "true" : "false")
+                   << ",\"protective_verified_hold_cycles\":" << sample.protective_verified_hold_cycles
                    << ",\"nominal_domain_valid\":"
                    << (sample.nominal_inspection.domain_valid ? "true" : "false")
                    << ",\"nominal_command_feasible\":"
@@ -955,6 +962,11 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     uint64_t control_request_ns = 0;
     uint64_t startup_observation_count = 0, last_startup_observation_ns = 0;
     bool filter_prepared_this_cycle = false;
+    const bool cbf_recovery_enabled = count == 1 && cbf_filter && !cbf_shadow;
+    constexpr uint64_t kCbfRetryDelayNs = 100'000'000;
+    constexpr int kCbfVerifiedHoldCycles = 100;
+    uint64_t cbf_fault_ns = 0, cbf_retry_ns = 0;
+    int cbf_verified_hold_cycles = 0;
     const auto reject_cbf = [&](cbf::Status status, const char* stage, Telemetry& sample,
                                 const ft::ActuatorBounds& bounds, double period,
                                 bool nominal_available) {
@@ -962,6 +974,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       // the timer thread, never in the torque callback. Retain first-cycle faults.
       auto& terminal = *terminal_snapshot;
       terminal.present = true;
+      terminal.control_terminated = false;
+      terminal.protective_command_issued = false;
       terminal.status = status;
       terminal.stage = stage;
       terminal.failure = cbf_filter->constraint_failure();
@@ -1004,9 +1018,11 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         session.failed.store(true, std::memory_order_release);
         throw CbfRejected{status};
       }
-      // Latch both arms into the existing bounded braking-and-hold response.
-      // The failed filter is bypassed from this point because it cannot certify
-      // another command; actuator limits still apply to every protective torque.
+      // Enter bounded braking and hold. During single-arm recovery the filter
+      // may verify the protective torque, but cannot replace it.
+      cbf_fault_ns = monotonic_ns();
+      cbf_retry_ns = cbf_fault_ns + kCbfRetryDelayNs;
+      cbf_verified_hold_cycles = 0;
       session.protective_stop.store(true, std::memory_order_release);
       manager.request_protective_stop(ft::Reason::cbf_failure);
       const auto stopped = manager.update(sample.state, monotonic_ns(), period);
@@ -1016,7 +1032,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       sample.output.torque = bounds.clamp(sample.output.nominal);
       terminal.protective_command_issued = true;
       terminal.protective_command = sample.output.torque;
-      terminal_snapshot_pending.store(true, std::memory_order_release);
+      if (!terminal_events->push(terminal))
+        cbf_drops.fetch_add(1, std::memory_order_relaxed);
     };
     double shutdown_seconds = 0;
     if (cbf_filter && !cbf_shadow &&
@@ -1035,6 +1052,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       const auto cpu_begin = cbf_filter ? telemetry.cpu_start_ns : 0;
       bool outgoing_verified = false;
       bool held_local_correction_verified = false;
+      bool recovery_probe = false;
       ft::Command c;
       const auto overflow_count = overflows.load(std::memory_order_acquire);
       const bool overflow = overflow_count != seen_overflows;
@@ -1133,6 +1151,37 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       // Package-local actuator clipping applies to every nominal law and backend.
       if (session.protective_stop.load(std::memory_order_acquire)) {
         telemetry.output.torque = bounds->clamp(telemetry.output.nominal);
+        if (cbf_recovery_enabled && input_check_ns >= cbf_retry_ns &&
+            running.load(std::memory_order_acquire) &&
+            manager.cbf_recovery_ready(telemetry.state, input_check_ns, cbf_fault_ns)) {
+          recovery_probe = true;
+          prepare_filter(false);
+          if (preparation_status == cbf::Status::invalid_model)
+            reject_cbf(preparation_status, "recovery_prepare", telemetry, *bounds, period, true);
+          if (preparation_status == cbf::Status::solved_hard) {
+            const auto& checked = cbf_filter->solve_prepared(telemetry.output.torque);
+            if (checked.status == cbf::Status::invalid_model)
+              reject_cbf(checked.status, "recovery_solve", telemetry, *bounds, period, true);
+            // Bounded recovery defines non-worsening rows outside the domain.
+            // Verify the hold against those rows without braking-anchor widening.
+            outgoing_verified = checked.accepted() && checked.recovery_rows == 0 &&
+                                cbf_filter->verify_command(telemetry.output.torque);
+          }
+          const auto checked_ns = monotonic_ns();
+          outgoing_verified &= (checked_ns - telemetry.stamp_ns) * 1e-3 <=
+                               cbf_filter->configuration().max_callback_time_us;
+          if (!outgoing_verified) {
+            cbf_verified_hold_cycles = 0;
+            cbf_retry_ns = checked_ns + kCbfRetryDelayNs;
+          } else if (++cbf_verified_hold_cycles >= kCbfVerifiedHoldCycles &&
+                     manager.rearm_after_cbf_hold(telemetry.state, checked_ns, cbf_fault_ns)) {
+            session.protective_stop.store(false, std::memory_order_release);
+            protective_reported = false;
+            terminal_snapshot->present = false;
+          }
+        } else {
+          cbf_verified_hold_cycles = 0;
+        }
       } else if (!cbf_filter) {
         // Exact pre-CBF nominal/clipping path; no solver/model/geometry work.
         telemetry.output.torque = bounds->clamp(telemetry.output.nominal);
@@ -1175,7 +1224,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
           }
         }
       }
-      if (cbf_filter && !session.protective_stop.load(std::memory_order_acquire) &&
+      if (cbf_filter && !already_protective &&
+          !session.protective_stop.load(std::memory_order_acquire) &&
           (monotonic_ns() - telemetry.stamp_ns) * 1e-3 >
               cbf_filter->configuration().max_callback_time_us)
         reject_cbf(cbf::Status::timing_overrun, "callback_deadline", telemetry, *bounds, period,
@@ -1213,7 +1263,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       tracking.previous_commanded = previous_tracking.control.torque;
       if (!tracking_queue->push(tracking))
         tracking_drops.fetch_add(1, std::memory_order_relaxed);
-      if (cbf_filter && !session.protective_stop.load(std::memory_order_acquire)) {
+      if (cbf_filter && (recovery_probe ||
+                         !session.protective_stop.load(std::memory_order_acquire))) {
         if (!cbf_diagnostics->emplace([&](CbfDiagnostic& diagnostic) noexcept {
               diagnostic.result = cbf_filter->last_result();
               diagnostic.native_recovery_qp =
@@ -1229,8 +1280,12 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
                                            ? (monotonic_ns() - diagnostic.peer_state_ns) * 1e-3
                                            : 0.;
               diagnostic.actual_command_verified =
-                  outgoing_verified || cbf_filter->verify_command(telemetry.output.torque);
+                  outgoing_verified ||
+                  (!recovery_probe && cbf_filter->verify_command(telemetry.output.torque));
               diagnostic.held_local_correction_verified = held_local_correction_verified;
+              diagnostic.protective_recovery_probe = recovery_probe;
+              diagnostic.protective_verified_hold_cycles =
+                  recovery_probe ? cbf_verified_hold_cycles : 0;
               diagnostic.nominal_inspection =
                   cbf_filter->inspect_command(bounds->clamp(telemetry.output.nominal));
               diagnostic.model_acquisition_us = telemetry.model_acquisition_us;
@@ -1497,7 +1552,7 @@ void save_model_diagnostic(const rclcpp::Logger& logger, const local::ModelSnaps
 
 int main(int argc, char* argv[]) {
   rclcpp::init(argc, argv);
-  auto root = std::make_shared<rclcpp::Node>("panda_cartesian_pd_controller");
+  auto root = std::make_shared<rclcpp::Node>("panda_cartesian_tracking_controller");
   int result = 2;
   try {
     const auto mode = parameter<std::string>(root, "mode", "single");
@@ -1552,7 +1607,7 @@ int main(int argc, char* argv[]) {
           {"backend", backend}, {"robot_ip", ip}, {"base_frame", frame},
           {"controller_id", id}, {"homing_enabled", parameter<bool>(root, "homing_enabled", true)}};
       for (const auto& entry : std::vector<std::pair<std::string, std::string>>{
-               {"cartesian_control_law", "cartesian_pd"},
+               {"cartesian_control_law", "cartesian_tracking"},
                {"dynamics_model_file", kUrdfResource},
                {"command_topic", "cartesian_teleop_command"},
                {"measured_pose_topic", "teleop_anchor_pose"},
@@ -1632,7 +1687,7 @@ int main(int argc, char* argv[]) {
       nodes[i] = count == 1
                      ? root
                      : std::make_shared<rclcpp::Node>(
-                           "panda_cartesian_pd_controller", ns,
+                           "panda_cartesian_tracking_controller", ns,
                            rclcpp::NodeOptions().use_global_arguments(false).parameter_overrides(
                                overrides));
     }

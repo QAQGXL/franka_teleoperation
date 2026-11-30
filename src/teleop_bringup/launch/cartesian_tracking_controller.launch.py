@@ -62,7 +62,7 @@ def setup(context):
         params.update({prefix + k: v for k, v in fields.items()})
     owner = Node(
         package="teleop_controllers",
-        executable="cartesian_pd_controller",
+        executable="cartesian_tracking_controller",
         namespace=active[0].namespace if mode == "single" else "/",
         output="screen",
         parameters=[params],

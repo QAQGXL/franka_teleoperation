@@ -92,6 +92,7 @@ bool ControllerManager::fresh(const Command& c, uint64_t now) const noexcept {
 void ControllerManager::fault(Reason reason) noexcept {
   if (protective_stop_) {
     enabled_ = false;
+    release_seen_ = false;
     reason_ = protective_reason_;
     return;
   }
@@ -117,7 +118,9 @@ void ControllerManager::fault(Reason reason) noexcept {
 }
 
 void ControllerManager::accept(const Command& c, uint64_t now) noexcept {
-  if (shutdown_ || protective_stop_)
+  if (shutdown_ || (protective_stop_ && protective_reason_ != Reason::cbf_failure))
+    return;
+  if (cbf_rearmed_ns_ && c.receipt_ns <= cbf_rearmed_ns_)
     return;
   if (!c.valid || c.session[0] == '\0') {
     fault(Reason::invalid_command);
@@ -127,6 +130,8 @@ void ControllerManager::accept(const Command& c, uint64_t now) noexcept {
     fault(Reason::stale);
     return;
   }
+  if (!enabled_ && c.source_ns <= cbf_rearmed_ns_)
+    return;
   if (!identity_ || c.session != session_ || c.generation != generation_) {
     fault(Reason::session_change);
     session_ = c.session;
@@ -147,6 +152,10 @@ void ControllerManager::accept(const Command& c, uint64_t now) noexcept {
   sequence_ = c.sequence;
   source_ns_ = c.source_ns;
   last_ = c;
+  if (protective_stop_) {
+    release_seen_ = c.released && !c.enabled;
+    return;
+  }
   if (!c.enabled) {
     if (enabled_) {
       teleoperation_reset_pending_ = true;
@@ -194,6 +203,8 @@ void ControllerManager::shutdown() noexcept {
 }
 
 namespace {
+constexpr double kProtectiveHoldSpeed = .02;
+
 Eigen::Vector3d bounded(Eigen::Vector3d v, double limit) noexcept {
   const double norm = v.norm();
   if (norm > limit)
@@ -238,7 +249,7 @@ Vector7 ControllerManager::protective_torque(const ArmState& s) noexcept {
   // Do not engage the high-stiffness parked law while the arm is moving.
   // Capture once after braking. Bound acceleration demand before mapping to
   // torque, including the hold correction; runtime actuator clipping follows.
-  if (!protective_holding_ && s.dq.cwiseAbs().maxCoeff() < .02) {
+  if (!protective_holding_ && s.dq.cwiseAbs().maxCoeff() < kProtectiveHoldSpeed) {
     protective_q_ = s.q;
     protective_holding_ = true;
   }
@@ -247,6 +258,27 @@ Vector7 ControllerManager::protective_torque(const ArmState& s) noexcept {
     a = 25.0 * (protective_q_ - s.q) - 10.0 * s.dq;
   a = a.cwiseMax(-2.0).cwiseMin(2.0);
   return s.coriolis + s.mass * a;
+}
+
+bool ControllerManager::cbf_recovery_ready(const ArmState& s, uint64_t now,
+                                          uint64_t fault_ns) const noexcept {
+  return !shutdown_ && protective_stop_ && protective_reason_ == Reason::cbf_failure &&
+         protective_holding_ && s.dq.cwiseAbs().maxCoeff() < kProtectiveHoldSpeed &&
+         release_seen_ && last_.source_ns > fault_ns && last_.receipt_ns > fault_ns &&
+         fresh(last_, now);
+}
+
+bool ControllerManager::rearm_after_cbf_hold(const ArmState& s, uint64_t now,
+                                           uint64_t fault_ns) noexcept {
+  if (!cbf_recovery_ready(s, now, fault_ns))
+    return false;
+  protective_stop_ = protective_holding_ = false;
+  cbf_rearmed_ns_ = now;
+  release_seen_ = false;  // A release sampled after recovery must precede the next press.
+  local_hold_ = hold_permitted_ = hold_reset_pending_ = teleoperation_reset_pending_ = true;
+  reason_ = Reason::released;
+  homing_.finish_protective_stop();
+  return true;
 }
 
 CartesianReference ControllerManager::govern(const ArmState& s, const CartesianReference& goal,

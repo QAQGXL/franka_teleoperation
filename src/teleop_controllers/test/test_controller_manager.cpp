@@ -5,7 +5,7 @@
 #include <limits>
 #include <thread>
 
-#include "teleop_controllers/cartesian_pd_controller.hpp"
+#include "teleop_controllers/cartesian_tracking_controller.hpp"
 #include "teleop_controllers/controller_manager.hpp"
 #include "teleop_controllers/damping_controller.hpp"
 #include "teleop_controllers/handoff.hpp"
@@ -34,10 +34,10 @@ ft::ArmState state() {
   return s;
 }
 struct Fixture {
-  ft::CartesianPdParameters pd;
-  ft::CartesianPdController cartesian{pd};
-  ft::OrientationOnlyController orientation_only{pd};
-  ft::DampingController damping{pd.gain_translation, pd.gain_rotation};
+  ft::CartesianTrackingParameters tracking_parameters;
+  ft::CartesianTrackingController cartesian{tracking_parameters};
+  ft::OrientationOnlyController orientation_only{tracking_parameters};
+  ft::DampingController damping{tracking_parameters.gain_translation, tracking_parameters.gain_rotation};
   ft::PositionHoldController position_hold{ft::PositionHoldParameters{}};
   ft::ControllerManager manager;
   explicit Fixture(const ft::ManagerParameters& p = {})
@@ -93,7 +93,7 @@ TEST(Manager, ReleaseIsRequiredAndNominalLawIsPreserved) {
   ASSERT_TRUE(out.motion_enabled);
   EXPECT_DOUBLE_EQ(out.desired_twist.x(), .1);
   EXPECT_NEAR(out.target_position.x(), .41, 1e-12);
-  // With optional limits off, the original pd law sees the mapped input.
+  // With optional limits off, the original tracking_parameters law sees the mapped input.
   EXPECT_NEAR(out.nominal[0], 12.1, 1e-10);
   // Only the runtime fills the final actuator-clipped torque.
   EXPECT_TRUE(out.torque.isZero());
@@ -205,7 +205,7 @@ TEST(Manager, CoriolisConventionIsPreservedButInvalidActuatorIntersectionIsFatal
   Fixture core(ft::ManagerParameters{});
   arm(core);
   auto s = state();
-  s.q = core.pd.home_joint_position;
+  s.q = core.tracking_parameters.home_joint_position;
   s.coriolis.setConstant(10000);
   s.previous_torque = ft::ManagerParameters{}.torque_limits - ft::Vector7::Constant(.2);
   auto out = core.update(s, now + 2, .001);
@@ -234,7 +234,7 @@ TEST(Manager, ParametersRejectUnapprovedCeilingChangesAndNaNs) {
   p = ft::ManagerParameters{};
   p.torque_limits[6] = 13;
   EXPECT_FALSE(p.valid());
-  ft::CartesianPdParameters gains;
+  ft::CartesianTrackingParameters gains;
   ASSERT_TRUE(gains.valid());
   gains.gain_translation = 0;
   EXPECT_FALSE(gains.valid());
@@ -471,7 +471,7 @@ TEST(Manager, InvalidLawResultAndZeroPeriodTerminateBeforeSafetyHandoff) {
 }
 
 TEST(TorqueController, IncompatibleReferenceIsAnExplicitFault) {
-  ft::CartesianPdController cartesian({});
+  ft::CartesianTrackingController cartesian({});
   ft::HomingController homing({});
   ft::PositionHoldController hold({});
   EXPECT_EQ(cartesian.compute(state(), ft::JointReference{}, .001).fault,
@@ -915,6 +915,38 @@ TEST(Manager, CbfFailureLatchesProtectiveBrakingAndHold) {
   EXPECT_FALSE(stopped.motion_enabled);
   EXPECT_EQ(stopped.reason, ft::Reason::cbf_failure);
   EXPECT_TRUE(stopped.nominal.allFinite());
+}
+
+TEST(Manager, CbfRearmRequiresStationaryPostFaultReleaseAndFreshPress) {
+  Fixture core;
+  auto measured = state();
+  arm(core);
+  ASSERT_TRUE(core.update(measured, now + 2, .001).motion_enabled);
+  const auto fault_ns = now + 5;
+  core.manager.request_protective_stop(ft::Reason::cbf_failure);
+
+  core.accept(command(4, false, true), now + 6);
+  core.update(measured, now + 6, .001);
+  EXPECT_FALSE(core.manager.cbf_recovery_ready(measured, now + 6, fault_ns));
+
+  core.accept(command(7, false, true), now + 7);
+  measured.dq[0] = .1;
+  EXPECT_FALSE(core.manager.cbf_recovery_ready(measured, now + 7, fault_ns));
+  measured.dq.setZero();
+  EXPECT_TRUE(core.manager.cbf_recovery_ready(measured, now + 7, fault_ns));
+  EXPECT_FALSE(core.manager.cbf_recovery_ready(measured, now + 100'000'008, fault_ns));
+  ASSERT_TRUE(core.manager.rearm_after_cbf_hold(measured, now + 9, fault_ns));
+  EXPECT_EQ(core.update(measured, now + 9, .001).reason, ft::Reason::position_hold);
+
+  auto queued = command(8, true);
+  queued.receipt_ns = now + 10;
+  core.accept(queued, now + 10);
+  EXPECT_FALSE(core.update(measured, now + 10, .001).motion_enabled);
+  core.accept(command(11, true), now + 11);
+  EXPECT_FALSE(core.update(measured, now + 11, .001).motion_enabled);
+  core.accept(command(12, false, true), now + 12);
+  core.accept(command(13, true), now + 13);
+  EXPECT_TRUE(core.update(measured, now + 13, .001).motion_enabled);
 }
 
 TEST(Manager, ConstraintPreparationSeesReleaseAndEngagementBeforeReferenceProjection) {

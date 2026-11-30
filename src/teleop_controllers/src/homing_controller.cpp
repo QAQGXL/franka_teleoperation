@@ -103,6 +103,16 @@ void HomingController::input(const HomingInput& c, uint64_t now) noexcept {
       message_ = "home button held; release after at least one second";
   }
 }
+void HomingController::finish_protective_stop() noexcept {
+  if (active()) {
+    trajectory_.reset();
+    phase_ = HomePhase::cancelled;
+    message_ = "cancelled by protective stop";
+  }
+  cancel_requested_ = false;
+  reset_gesture();
+}
+
 void HomingController::start_stop(HomePhase terminal, const char* message) noexcept {
   stop_q_ = desired_q_;
   stop_dq_ = desired_dq_;

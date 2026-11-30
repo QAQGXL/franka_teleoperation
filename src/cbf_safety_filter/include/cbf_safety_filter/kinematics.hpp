@@ -33,5 +33,12 @@ struct SingularityKinematics {
 // on sigma_min^2 in the full-rank domain. Analytic joint/directional derivatives.
 SingularityKinematics singularity_kinematics(const ModelView&, double length) noexcept;
 BodySphere position_body_volume(const BodySphere&, const ModelView&, const Configuration&) noexcept;
+struct TableVolumeEndpoints {
+  std::array<PointDefinition, 4> points{};
+  int count{0};
+};
+// Cover both opening extremes along the travel axis for the horizontal plane.
+TableVolumeEndpoints table_volume_endpoints(const BodySphere&, const ModelView&,
+                                            const Configuration&) noexcept;
 PeerSnapshot collision_snapshot(const ModelView&, const Configuration&) noexcept;
 }  // namespace cbf_safety_filter

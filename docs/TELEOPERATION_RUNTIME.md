@@ -319,6 +319,7 @@ all active ROS message consumers before restarting the pipeline.
 | `Move command rejected` with mode `Reflex` | The robot rejected entry into torque control. Inspect the startup `current_errors` and `last_motion_errors`, and restore readiness through the operator's normal robot procedure. The runtime does not recover errors automatically. |
 | `reason: position_hold`, `motion_enabled: false` | Local joint holding is active at startup or during a pause, including ordinary Quest input faults. Fresh release/re-engagement is required for teleoperation. |
 | Input fault or stale command | Check the raw input, mapped command, clock validity and bridge connection; recovery requires a fresh valid trigger release/press. |
+| `protective_cbf_failure` in single-arm filtered mode | Keep the trigger released while the arm settles. Once `tracking_status.reason` returns to `position_hold`, press again. A persistent failure keeps the protective hold. The first `CBF_PROTECTIVE_STOP_SNAPSHOT` in the launch log records the trip. In `cbf_status`, look for `protective_recovery_probe` and `protective_verified_hold_cycles` to see later checks and progress. |
 | No saved trajectory report data | A live PlotJuggler window does not record topics. Start/finalize an episode and check that it includes `tracking_samples`; see [TRAJECTORY_MONITORING.md](TRAJECTORY_MONITORING.md). |
 | Menu does not start the next episode | Inspect `/quest/recording_status` and the `Recording` / `Menu press` log lines. They distinguish finalization, missing publishers, rejected input and an active recording. Homing does not suppress Menu. |
 | Only small movements or intermittent response | Compare `Mapper state` and `Motion state` lines: source tracking/clutch readiness, measured-pose freshness, requested versus enabled motion, homing, target error and torque norms are reported separately. A ready FCI connection does not imply active Cartesian tracking. |
@@ -330,7 +331,7 @@ the selected YAML and restart to apply changes.
 
 The launch log may contain only the process exit and shutdown sequence. The
 controller's full ROS log is stored separately in the same container, for
-example `/root/.ros/log/cartesian_pd_controller_PID_TIMESTAMP.log`.
+example `/root/.ros/log/cartesian_tracking_controller_PID_TIMESTAMP.log`.
 Read the first `Controller stopped:` message and its timing
 lines to identify the initiating failure; subsequent Hand stop requests and
 Quest disconnection are expected bringup cleanup.

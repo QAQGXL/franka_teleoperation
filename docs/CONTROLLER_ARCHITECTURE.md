@@ -79,12 +79,26 @@ The filter has one hard-row QP formulation with seven torque variables and no sl
 
 Inter-arm collision checking uses one supported policy: `independent`. Each arm checks its current model against the latest valid peer snapshot, subject to the configured age and timestamp-skew limits. CBF diagnostics report status, hard-row residuals and timing. Invalid models, failed solves, failed verification and deadline overruns follow the configured protective handling path.
 
+In single-arm filtered mode, the owner can leave a CBF protective hold in the
+same control session. With the arm nearly stationary and fresh post-fault
+trigger-release input, the owner verifies the actuator-limited protective
+torque against fresh CBF rows for 100 consecutive cycles. This includes the
+bounded-recovery rows that prevent worsening a constraint outside its domain.
+The hold must pass verification without widening any row to the braking anchor.
+Both the filter and callback deadlines still apply. A failed check keeps the
+protective hold and delays another attempt by 100 ms. A successful check sequence
+returns to measured joint hold. A fresh released sample from that hold arms
+the next trigger press. The owner discards pre-recovery commands and cancels
+any interrupted homing trajectory.
+Dual-arm protective holds require a restart. Invalid model data terminates
+control.
+
 ## Bringup owns orchestration
 
 All launch entry points are in `teleop_bringup`:
 
 - `teleoperation.launch.py`: combined pipeline from an explicit runtime YAML;
-- `cartesian_pd_controller.launch.py`: arm owners;
+- `cartesian_tracking_controller.launch.py`: arm owners;
 - `homing.launch.py`: arm owners with homing available;
 - `gripper.launch.py`: Hand workers;
 - `quest_teleop.launch.py`: Quest bridge, mappers and optional mock feedback;

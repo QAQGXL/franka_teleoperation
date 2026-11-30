@@ -12,7 +12,7 @@ execution:
   max_constraints: 512
   recovery_braking_gain_s_inv: 20.0
   recovery_projection_sweeps: 6
-  max_filter_time_us: 600
+  max_filter_time_us: 800
   max_callback_time_us: 800
   analytic_nominal: true
   max_model_age_us: 2000
@@ -63,7 +63,7 @@ constraints:
     limits_rad_s2: [15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0]
   table:
     enabled: true
-    height_m: 0.127
+    height_m: 0.136
     clearance_m: 0.0005
     alpha1: 10.0
     alpha2: 10.0

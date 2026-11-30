@@ -1,6 +1,6 @@
 # Torque law, hold and homing tuning. Joint vectors follow Panda joint order.
 controller:
-  # Cartesian PD task and nullspace posture
+  # Cartesian Tracking task and nullspace posture
   lambda_translation: 15.0
   lambda_rotation: 15.0
   gain_translation: 50.0

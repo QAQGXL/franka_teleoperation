@@ -1,10 +1,10 @@
-#include "teleop_controllers/cartesian_pd_controller.hpp"
+#include "teleop_controllers/cartesian_tracking_controller.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace teleop_controllers {
-bool CartesianPdParameters::valid() const noexcept {
+bool CartesianTrackingParameters::valid() const noexcept {
   for (double value : {lambda_translation, lambda_rotation, gain_translation, gain_rotation,
                        cartesian_force_limit, cartesian_moment_limit})
     if (!std::isfinite(value) || value <= 0)
@@ -23,7 +23,7 @@ bool CartesianPdParameters::valid() const noexcept {
   return true;
 }
 
-NominalTorque CartesianPdController::compute(const ArmState& s,
+NominalTorque CartesianTrackingController::compute(const ArmState& s,
                                                     const ControlReference& reference,
                                                     double period) noexcept {
   const auto* target = std::get_if<CartesianReference>(&reference);

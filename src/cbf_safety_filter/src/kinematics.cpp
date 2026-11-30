@@ -114,6 +114,25 @@ BodySphere position_body_volume(const BodySphere& definition, const ModelView& m
   return volume;
 }
 
+TableVolumeEndpoints table_volume_endpoints(const BodySphere& body, const ModelView& model,
+                                            const Configuration& config) noexcept {
+  const auto positioned = position_body_volume(body, model, config);
+  const Eigen::Vector3d travel =
+      body.opening_axis * (positioned.radius - body.radius);
+  // For a fixed opening interval, point kinematics and the table row are
+  // affine in the offset. The corners cover intermediate openings and span.
+  TableVolumeEndpoints endpoints;
+  const auto add = [&](const Eigen::Vector3d& start) {
+    endpoints.points[endpoints.count++] = {body.frame, start, body.radius};
+    if (!body.span.isZero(0))
+      endpoints.points[endpoints.count++] = {body.frame, start + body.span, body.radius};
+  };
+  add(positioned.offset - travel);
+  if (!travel.isZero(0))
+    add(positioned.offset + travel);
+  return endpoints;
+}
+
 PeerSnapshot collision_snapshot(const ModelView& m, const Configuration& c) noexcept {
   PeerSnapshot out;
   out.timestamp_ns = m.timestamp_ns;

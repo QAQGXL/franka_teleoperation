@@ -157,7 +157,7 @@ class LaunchOptionsTest(unittest.TestCase):
     def test_owner_only_homing_disabled(self):
         self.run_features(
             {"start_controller": True},
-            ["panda_cartesian_pd_controller"],
+            ["panda_cartesian_tracking_controller"],
             [
                 "pose_mapper",
                 "franka_hand_worker",
@@ -232,7 +232,7 @@ class LaunchOptionsTest(unittest.TestCase):
             {"start_mapper": True, "mock_measured_pose": True, "start_bridge": True},
             ["pose_mapper", "mock_measured_pose"],
             [
-                "panda_cartesian_pd_controller",
+                "panda_cartesian_tracking_controller",
                 "franka_hand_worker",
                 "menu_recorder",
             ],
@@ -243,7 +243,7 @@ class LaunchOptionsTest(unittest.TestCase):
             {"start_hand": True, "recording_enabled": True},
             ["franka_hand_worker", "menu_recorder"],
             [
-                "panda_cartesian_pd_controller",
+                "panda_cartesian_tracking_controller",
                 "pose_mapper",
                 "mock_measured_pose",
             ],
@@ -468,16 +468,16 @@ class StandaloneLaunchTest(unittest.TestCase):
                 ),
                 (
                     "teleop_bringup",
-                    "cartesian_pd_controller.launch.py",
+                    "cartesian_tracking_controller.launch.py",
                     [],
-                    "panda_cartesian_pd_controller",
+                    "panda_cartesian_tracking_controller",
                     prefix,
                 ),
                 (
                     "teleop_bringup",
                     "homing.launch.py",
                     [],
-                    "panda_cartesian_pd_controller",
+                    "panda_cartesian_tracking_controller",
                     prefix,
                 ),
                 (

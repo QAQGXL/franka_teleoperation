@@ -40,6 +40,7 @@ class HomingController final : public TorqueController {
   explicit HomingController(const HomingParameters& p) : p_(p) {}
   void input(const HomingInput& input, uint64_t now) noexcept;
   void cancel(const char* reason) noexcept;
+  void finish_protective_stop() noexcept;
   HomingOutput update(const ArmState& state, uint64_t now, double dt) noexcept;
   NominalTorque compute(const ArmState& state, const ControlReference& reference,
                         double period) noexcept override;

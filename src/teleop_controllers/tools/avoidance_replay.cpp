@@ -132,10 +132,9 @@ int main(int argc, char** argv) {
           const auto& body = config.body_spheres[i];
           if (!body.used_for_capsule_table())
             continue;
-          const auto volume = cbf::position_body_volume(body, view, config);
-          check_endpoint(volume, i);
-          if (!volume.span.isZero(0))
-            check_endpoint({volume.frame, volume.offset + volume.span, volume.radius}, i);
+          const auto endpoints = cbf::table_volume_endpoints(body, view, config);
+          for (int endpoint = 0; endpoint < endpoints.count; ++endpoint)
+            check_endpoint(endpoints.points[endpoint], i);
         }
       } else {
         for (size_t i = 0; i < config.capsules.size(); ++i) {

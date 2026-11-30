@@ -95,11 +95,11 @@ def validate_avoidance(values, section):
             )
 
     if "cartesian_control_law" in values and values["cartesian_control_law"] not in (
-        "cartesian_pd",
+        "cartesian_tracking",
         "inverse_dynamics",
     ):
         raise ValueError(
-            "controller.cartesian_control_law must be cartesian_pd/inverse_dynamics"
+            "controller.cartesian_control_law must be cartesian_tracking/inverse_dynamics"
         )
     for key, count, allow_zero in (
         ("inverse_dynamics_stiffness", 6, False),

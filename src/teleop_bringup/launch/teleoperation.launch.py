@@ -10,11 +10,7 @@ from launch.actions import (
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from teleop_bringup.configuration import (
-    full_topic,
-    load_arms,
-    select_arms,
-)
+from teleop_bringup.configuration import load_arms, select_arms
 from teleop_bringup.runtime_configuration import (
     unified_settings,
     load_runtime,
@@ -79,15 +75,12 @@ def setup(context):
                 start_bridge=pipeline["start_bridge"],
                 start_mapper=pipeline["start_mapper"],
                 mock_measured_pose=pipeline["mock_measured_pose"],
-                recording_status_topic=full_topic(
-                    "recording_status", recording["namespace"]
-                ),
             ),
         )
     if pipeline["start_controller"]:
         include(
             "teleop_bringup",
-            "cartesian_pd_controller.launch.py",
+            "cartesian_tracking_controller.launch.py",
             dict(
                 common,
                 backend=pipeline["backend"],

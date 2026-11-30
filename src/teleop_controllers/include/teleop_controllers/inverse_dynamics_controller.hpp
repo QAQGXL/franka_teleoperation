@@ -1,11 +1,11 @@
 #pragma once
 
-#include "teleop_controllers/cartesian_pd_controller.hpp"
+#include "teleop_controllers/cartesian_tracking_controller.hpp"
 #include "teleop_controllers/modal_damping.hpp"
 
 namespace teleop_controllers {
 struct InverseDynamicsParameters {
-  CartesianPdParameters common;
+  CartesianTrackingParameters common;
   Vector6 stiffness{(Vector6() << 750, 750, 750, 75, 75, 75).finished()};
   double damping_ratio{1.0};
   // Acceleration-feedback gains, as in OSCBF's nullspace joint task.

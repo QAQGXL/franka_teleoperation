@@ -9,20 +9,6 @@ UTF-8 JSON payload (exactly payload_length bytes)
 
 Maximum payload is 4096 bytes. Reject zero/oversized lengths, malformed JSON, unsupported versions/types, invalid arrays/scalars, and out-of-order input. A TCP connection carries one OpenXR session. Reconnecting the same running app may retain its session ID and increasing sequence numbers; input release gates still reset. Never replay buffered commands after reconnect.
 
-The connection is full-duplex. In addition to Quest input and clock-sync
-replies, the PC can send recording-state events to the app:
-
-```json
-{"version":1,"type":"recording_state","event":"started"}
-{"version":1,"type":"recording_state","event":"ended"}
-```
-
-The bridge derives these events from the recorder's ROS status, sends the active
-state to a newly connected app, and sends an end event on orderly bridge
-shutdown if a recording is still active. The Quest app speaks the corresponding
-recording cue through Android text-to-speech. It deduplicates repeated state
-events across TCP reconnections.
-
 The native transport retries connection every 250 ms independently of OpenXR
 sample production. It can establish clock synchronization before fresh controller
 frames are available; a clock-only connection cannot authorize arm or Hand

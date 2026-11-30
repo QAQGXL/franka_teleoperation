@@ -56,7 +56,7 @@ def test_mock_arms_clip_torque_independently_inside_controller_runtime():
         "ros2",
         "run",
         "teleop_controllers",
-        "cartesian_pd_controller",
+        "cartesian_tracking_controller",
         "--ros-args",
         "-p",
         "backend:=mock",
@@ -73,7 +73,7 @@ def test_mock_arms_clip_torque_independently_inside_controller_runtime():
         )
         for key, value in {
             "cartesian_control_law": (
-                "inverse_dynamics" if side == "left" else "cartesian_pd"
+                "inverse_dynamics" if side == "left" else "cartesian_tracking"
             ),
             "namespace": ns,
             "base_frame": ns[1:] + "/base",

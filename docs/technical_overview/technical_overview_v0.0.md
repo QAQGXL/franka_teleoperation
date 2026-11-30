@@ -29,7 +29,7 @@ The OpenXR location time is the frame’s predicted display time, supplied to Op
 Android monotonic acquisition time records when the app starts collecting that frame, just before querying the poses. The bridge converts acquisition time to the PC monotonic clock to check sample age across USB and prevent stale commands. Keeping both fields preserves the time represented by the pose and the time at which the app collected it.
 
 ### 2.3 Data Transport and Clock Alignment
-Android Debug Bridge (ADB) forwards the app’s full-duplex TCP connection over USB to a listener on the PC. Under protocol version 1, each JSON message has a four-byte size field first and is limited to 4,096 bytes. The app sends tracking samples and clock requests; the PC returns clock replies and recording-state events. The Quest app uses Android text-to-speech to announce recording start and end transitions. With headset send/receive times $q_1,q_4$ and PC receive/send times $p_2,p_3$, the estimate of PC-minus-headset clock offset is
+Android Debug Bridge (ADB) forwards the app’s full-duplex TCP connection over USB to a listener on the PC. Under protocol version 1, each JSON message has a four-byte size field first and is limited to 4,096 bytes. The app sends tracking samples and clock requests. The PC returns clock replies. With headset send/receive times $q_1,q_4$ and PC receive/send times $p_2,p_3$, the estimate of PC-minus-headset clock offset is
 
 $$
 \widehat{\Delta}=\frac{(p_2-q_1)+(p_3-q_4)}{2}.

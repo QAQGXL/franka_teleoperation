@@ -1,7 +1,6 @@
 #pragma once
 #include "tracking.h"
 #include "usb_transport.h"
-#include <functional>
 
 namespace quest_usb {
 inline float unit_input(float value) {
@@ -38,9 +37,6 @@ class LocalDeadman {
 
 class QuestTelemetry {
  public:
-  explicit QuestTelemetry(std::function<void(const std::string&)> recording_event = {})
-      : transport_(std::move(recording_event)) {}
-
   void submit(const TrackingFrame& frame) {
     reference_space_generation_ = frame.recenter_count;
     focused_ = frame.session_focused;

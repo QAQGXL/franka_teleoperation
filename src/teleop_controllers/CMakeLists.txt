@@ -20,7 +20,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(quest_teleop_interfaces REQUIRED)
 add_library(controller_manager
-  src/controller_manager.cpp src/cartesian_pd_controller.cpp
+  src/controller_manager.cpp src/cartesian_tracking_controller.cpp
   src/inverse_dynamics_controller.cpp src/urdf_model.cpp
   src/orientation_only_controller.cpp
   src/position_hold_controller.cpp src/damping_controller.cpp
@@ -32,9 +32,9 @@ target_link_libraries(controller_manager PUBLIC Eigen3::Eigen tinyxml2::tinyxml2
 add_library(cbf_diagnostics STATIC src/cbf_diagnostics.cpp)
 target_include_directories(cbf_diagnostics PRIVATE include)
 target_link_libraries(cbf_diagnostics PUBLIC cbf_safety_filter::cbf_safety_filter Eigen3::Eigen)
-add_executable(cartesian_pd_controller src/controller_runtime.cpp)
-ament_target_dependencies(cartesian_pd_controller ament_index_cpp Franka franka_msgs geometry_msgs rclcpp rcl_interfaces sensor_msgs std_msgs quest_teleop_interfaces)
-target_link_libraries(cartesian_pd_controller controller_manager cbf_safety_filter::cbf_safety_filter cbf_diagnostics)
+add_executable(cartesian_tracking_controller src/controller_runtime.cpp)
+ament_target_dependencies(cartesian_tracking_controller ament_index_cpp Franka franka_msgs geometry_msgs rclcpp rcl_interfaces sensor_msgs std_msgs quest_teleop_interfaces)
+target_link_libraries(cartesian_tracking_controller controller_manager cbf_safety_filter::cbf_safety_filter cbf_diagnostics)
 add_executable(controller_cbf_replay tools/controller_cbf_replay.cpp)
 target_link_libraries(controller_cbf_replay controller_manager cbf_safety_filter::cbf_safety_filter)
 install(TARGETS controller_cbf_replay DESTINATION lib/${PROJECT_NAME})
@@ -51,7 +51,7 @@ install(TARGETS reference_projection_replay DESTINATION lib/${PROJECT_NAME})
 add_executable(avoidance_boundary_probe tools/avoidance_boundary_probe.cpp)
 target_link_libraries(avoidance_boundary_probe controller_manager cbf_safety_filter::cbf_safety_filter)
 install(TARGETS avoidance_boundary_probe DESTINATION lib/${PROJECT_NAME})
-install(TARGETS cartesian_pd_controller DESTINATION lib/${PROJECT_NAME})
+install(TARGETS cartesian_tracking_controller DESTINATION lib/${PROJECT_NAME})
 install(TARGETS controller_manager EXPORT export_controller_manager ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
@@ -101,7 +101,10 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_tracking quest_teleop_interfaces)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_umi_fingers test/test_umi_fingers.py TIMEOUT 30)
-  ament_add_pytest_test(test_cbf_runtime test/test_cbf_runtime.py TIMEOUT 90)
+  add_library(cbf_first_solve_overrun SHARED test/cbf_first_solve_overrun.cpp)
+  target_link_libraries(cbf_first_solve_overrun PRIVATE cbf_safety_filter::cbf_safety_filter dl)
+  ament_add_pytest_test(test_cbf_runtime test/test_cbf_runtime.py TIMEOUT 90
+    ENV TELEOP_TEST_CBF_OVERRUN_LIBRARY=$<TARGET_FILE:cbf_first_solve_overrun>)
   ament_add_pytest_test(test_controller_mock test/test_controller_mock.py TIMEOUT 60)
   ament_add_pytest_test(test_homing_mock test/test_homing_mock.py TIMEOUT 60)
   ament_add_pytest_test(test_package_independence test/test_package_independence.py TIMEOUT 60)

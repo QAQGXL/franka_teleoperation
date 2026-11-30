@@ -52,12 +52,19 @@ class ControllerManager {
   const Command& requested_command() const noexcept { return last_; }
   uint64_t release_source_ns() const noexcept { return last_release_source_ns_; }
   void homing_input(const HomingInput& input, uint64_t now_ns) noexcept {
-    if (!shutdown_ && !protective_stop_)
-      homing_.input(input, now_ns);
+    if (shutdown_ || protective_stop_)
+      return;
+    if (cbf_rearmed_ns_ && (input.receipt_ns <= cbf_rearmed_ns_ ||
+                           (input.valid && input.source_ns && input.source_ns <= cbf_rearmed_ns_)))
+      return;
+    homing_.input(input, now_ns);
   }
   void cancel_homing(const char* reason) noexcept { homing_.cancel(reason); }
   void fault(Reason reason) noexcept;
   void request_protective_stop(Reason reason) noexcept { protect(reason); }
+  bool cbf_recovery_ready(const ArmState& state, uint64_t now_ns, uint64_t fault_ns) const noexcept;
+  // The owner must first verify the stationary protective hold through the CBF.
+  bool rearm_after_cbf_hold(const ArmState& state, uint64_t now_ns, uint64_t fault_ns) noexcept;
   void shutdown() noexcept;
   // Called once after mode selection, before governing an active reference.
   // Lets the owner prepare fresh constraints for the selected motion/hold law.
@@ -95,7 +102,7 @@ class ControllerManager {
   Command last_{};
   std::array<char, 65> session_{};
   uint64_t generation_{0}, sequence_{0}, source_ns_{0};
-  uint64_t last_release_source_ns_{0};
+  uint64_t last_release_source_ns_{0}, cbf_rearmed_ns_{0};
   bool identity_{false}, ordered_{false}, release_seen_{false}, enabled_{false};
   bool shutdown_{false}, teleoperation_reset_pending_{true};
   bool hold_reset_pending_{true};

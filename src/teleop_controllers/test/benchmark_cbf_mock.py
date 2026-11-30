@@ -112,7 +112,7 @@ def main():
                             "ros2",
                             "run",
                             "teleop_controllers",
-                            "cartesian_pd_controller",
+                            "cartesian_tracking_controller",
                             "--ros-args",
                             "-r",
                             "__ns:=" + ns,

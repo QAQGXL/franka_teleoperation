@@ -408,7 +408,7 @@ def test_inverse_dynamics_parameters_and_per_arm_selection():
                     "arm_settings": {
                         "arm": {
                             "controller": {
-                                "cartesian_control_law": "cartesian_pd"
+                                "cartesian_control_law": "cartesian_tracking"
                             }
                         }
                     },
@@ -419,7 +419,7 @@ def test_inverse_dynamics_parameters_and_per_arm_selection():
         assert settings["controller"]["cartesian_control_law"] == "inverse_dynamics"
         assert (
             settings["arm_settings"]["arm"]["controller"]["cartesian_control_law"]
-            == "cartesian_pd"
+            == "cartesian_tracking"
         )
 
 

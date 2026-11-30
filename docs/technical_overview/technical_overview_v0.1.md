@@ -59,7 +59,7 @@ Trigger hysteresis uses 0.75 to engage and 0.25 to release. Tracking, timing or 
 
 ### 2.3 USB Transport and Sample Timing
 
-Android Debug Bridge (ADB) carries a two-way TCP connection over USB. The Quest app sends controller samples and clock requests. The PC bridge replies to clock requests and sends recording status so the headset can announce when recording starts or ends.
+Android Debug Bridge (ADB) carries a two-way TCP connection over USB. The Quest app sends controller samples and clock requests. The PC bridge replies to clock requests.
 
 Each sample carries two timestamps. The OpenXR timestamp is the predicted display time for which the pose was estimated. The mapper uses the interval between these timestamps to estimate velocity from pose changes. The Android monotonic timestamp records when the app began collecting the sample. Let $q_1,q_4$ be the headset’s request send and reply receive times, and $p_2,p_3$ the PC’s request receive and reply send times. The bridge estimates the PC-minus-headset clock offset as
 
@@ -127,30 +127,17 @@ During dual-arm hardware startup, each owner reads fresh robot state while waiti
 
 ### 5.2 Rigid-Body Model
 
-**Model Computation**
-
-The nominal torque controller and the optional safety filter use the same URDF model to compute the joint-space mass matrix $M$, Coriolis vector $c$, and kinematic frames. On hardware, the measured pose comes from `RobotState`, and its flange-to-tool transform defines the frame of the task Jacobian. For each modeled body $i$, let $m_i$ be its mass, $J_{v,i}$ and $J_{\omega,i}$ its linear and angular Jacobians at the center of mass, and $I_i$ its rotational inertia expressed in the base frame. The model computes
-
-$$
-M=\sum_i\left(m_iJ_{v,i}^{\mathsf T}J_{v,i}
-+J_{\omega,i}^{\mathsf T}I_iJ_{\omega,i}\right),
-\qquad
-\ddot q=M^{-1}(u-c),
-$$
-
-where $u$ is the commanded torque in the workspace’s gravity compensation convention.
-
 **Modified Parameters**
 
-The configured URDF assigns the Franka Hand link a mass of $0.81\,\mathrm{kg}$ and places its centre of mass $40\,\mathrm{mm}$ along the link’s local $+Z$ axis. Its rotational inertia about the centre of mass has diagonal entries $I_{xx}=I_{yy}=I_{zz}=0.1\,\mathrm{kg\,m^2}$ and zero off-diagonal entries, which differs from the physically consistent intertia of Franka Hand.
+The configured URDF assigns the Franka Hand link a mass of $0.81\,\mathrm{kg}$ and places its centre of mass $40\,\mathrm{mm}$ along the link’s local $+Z$ axis. Its rotational inertia about the centre of mass has diagonal entries $I_{xx}=I_{yy}=I_{zz}=0.1\,\mathrm{kg\,m^2}$ and zero off-diagonal entries, which differs from the native physically consistent intertia of Franka Hand.
 
 **Reason for the Modification**
 
-A torque can be within the actuator limits and still produce a predicted acceleration above the safety filter’s limit. At one recorded robot configuration, increasing joint 7 torque by $1\,\mathrm{N{\cdot}m}$ while keeping the other torques fixed increased the predicted joint 7 acceleration by about $513\,\mathrm{rad/s^2}$ with the native Franka model and $2.64\,\mathrm{rad/s^2}$ with the OSCBF URDF model. With the larger torque-to-acceleration gain, even a small torque adjustment can cross the predicted acceleration limit. The safety filter then has less room to choose a torque that satisfies both the acceleration and actuator limits. The model change reduces that sensitivity and hardware trials prove this change to be beneficial for computing reasonable predicted acceleration under changes of commanded torque.
+A torque can be within the actuator limits and still produce a predicted acceleration above the safety filter’s limit. At one recorded robot configuration, increasing joint 7 torque by $1\,\mathrm{N{\cdot}m}$ while keeping the other torques fixed increased the predicted joint 7 acceleration by about $513\,\mathrm{rad/s^2}$ with the native Franka model and $2.64\,\mathrm{rad/s^2}$ with the configured URDF model. With the larger torque-to-acceleration gain, even a small torque adjustment can cross the predicted acceleration limit. The safety filter then has less room to choose a torque that satisfies both the acceleration and actuator limits. The model change reduces that sensitivity and hardware trials prove this change to be beneficial for computing reasonable predicted acceleration under changes of commanded torque.
 
 ### 5.3 Nominal Torque Computation
 
-**Cartesian PD Control Law**
+**Cartesian Tracking Control Law**
 
 Let $e_p=p-p_d$ and let $e_R=\operatorname{Log}(RR_d^{\mathsf T})$ be the translation error and shortest-rotation orientation error, respectively, expressed in the robot base frame. With $e=[e_p^{\mathsf T},e_R^{\mathsf T}]^{\mathsf T}$ as the pose error and $e_v=J\dot q-v_d$ as the twist error, the task wrench and nominal torque are
 
@@ -181,7 +168,7 @@ $$
 
 The lower-limit term pushes toward increasing $q_j$, and the upper-limit term pushes toward decreasing $q_j$. Halfway into either margin, the bias magnitude is $k(1/2)^2=0.5\,\mathrm{N{\cdot}m}$.
 
-The decomposition of $M$ with Cholesky factor $L$ and the resulting projection satisfie $AP=0$ for the directions retained by the SVD. These directions are the right singular vectors of $A$ whose singular values exceed the numerical threshold. The projector $P$ removes those components from the correction and treats directions below the threshold as having negligible task effect. Before torque capping, mapping the correction back to joint coordinates gives
+The decomposition of $M$ with Cholesky factor $L$ and the resulting projection satisfie $AP=0$ for the directions retained by the SVD. This lets it form the projector without inverting \(JM^{-1}J^{\mathsf T}\), which becomes singular when the Jacobian loses rank and can be poorly conditioned near that point. The SVD identifies which directions have a significant effect on Cartesian acceleration. The projector $P$ removes those directions from the joint correction and treats directions below the threshold as having negligible task effect. Before torque capping, mapping the correction back to joint coordinates gives
 
 $$
 JM^{-1}\tau_{\mathrm{ns}}

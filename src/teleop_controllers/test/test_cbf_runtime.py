@@ -15,6 +15,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 from rcl_interfaces.msg import Parameter, ParameterValue, ParameterType
 from rcl_interfaces.srv import SetParameters
+from quest_teleop_interfaces.msg import CartesianTeleopCommand, TrackingSample
 
 
 def configuration(root, backend):
@@ -72,7 +73,7 @@ def test_enabled_mock_reports_verified_hard_constraints(
                 "ros2",
                 "run",
                 "teleop_controllers",
-                "cartesian_pd_controller",
+                "cartesian_tracking_controller",
                 "--ros-args",
                 "-r",
                 "__ns:=" + namespace,
@@ -101,7 +102,7 @@ def test_enabled_mock_reports_verified_hard_constraints(
                     client = node.create_client(
                         SetParameters,
                         namespace
-                        + "/panda_cartesian_pd_controller/set_parameters",
+                        + "/panda_cartesian_tracking_controller/set_parameters",
                     )
                     assert client.wait_for_service(timeout_sec=3)
                     request = SetParameters.Request(
@@ -178,7 +179,7 @@ def test_recoverable_rejection_latches_protective_stop_without_terminating(fault
             "ros2",
             "run",
             "teleop_controllers",
-            "cartesian_pd_controller",
+            "cartesian_tracking_controller",
             "--ros-args",
             "-p",
             "backend:=mock",
@@ -234,6 +235,104 @@ def test_recoverable_rejection_latches_protective_stop_without_terminating(fault
         assert phases["solver"] <= terminal["filter_us"]
 
 
+@pytest.mark.parametrize("persistent,outside_table_domain", [
+    (False, False), (True, False), (False, True),
+])
+def test_single_arm_rearms_only_after_cbf_overrun_clears(
+    tmp_path, persistent, outside_table_domain
+):
+    path, data = configuration(tmp_path, "osqp")
+    data["execution"]["max_filter_time_us"] = 1e-9 if persistent else 20_000
+    if outside_table_domain:
+        data["constraints"]["table"]["height_m"] = 0.4
+    path.write_text(yaml.safe_dump(data))
+    library = Path(os.environ["TELEOP_TEST_CBF_OVERRUN_LIBRARY"])
+    assert library.is_file()
+    prefix = "/cbf_recovery_" + uuid.uuid4().hex
+    args = [
+        "ros2", "run", "teleop_controllers", "cartesian_tracking_controller",
+        "--ros-args", "-r", "__ns:=" + prefix, "-p", "backend:=mock",
+        "-p", "cbf_enabled:=true", "-p", "cbf_config_path:=" + str(path),
+    ]
+    rclpy.init()
+    node = Node("observer_" + uuid.uuid4().hex)
+    samples = []
+    node.create_subscription(TrackingSample, prefix + "/tracking_status", samples.append, 10)
+    statuses = []
+    node.create_subscription(
+        String, prefix + "/cbf_status", lambda msg: statuses.append(json.loads(msg.data)), 10
+    )
+    commands = node.create_publisher(CartesianTeleopCommand, prefix + "/cartesian_teleop_command", 10)
+    sequence = 0
+
+    def send(pressed, duration):
+        nonlocal sequence
+        start = len(samples)
+        deadline = time.monotonic() + duration
+        next_send_ns = 0
+        while time.monotonic() < deadline:
+            stamp = time.monotonic_ns()
+            if stamp >= next_send_ns:
+                sequence += 1
+                msg = CartesianTeleopCommand(
+                    target_pose=samples[-1].measured_pose,
+                    motion_enabled=pressed, trigger_released=not pressed,
+                    input_valid=True, source_time_valid=True, clock_sync_valid=True,
+                    source_time_pc_monotonic_ns=stamp, openxr_location_time_ns=stamp,
+                    session_id="cbf-recovery-test", sequence=sequence,
+                )
+                msg.header.frame_id = "panda_1/panda_link0"
+                commands.publish(msg)
+                next_send_ns = stamp + 10_000_000
+            rclpy.spin_once(node, timeout_sec=0.005)
+        return samples[start:]
+
+    log_path = tmp_path / "owner.log"
+    with log_path.open("w") as log:
+        process = subprocess.Popen(
+            args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            env={**os.environ, "LD_PRELOAD": str(library)},
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and process.poll() is None:
+                rclpy.spin_once(node, timeout_sec=0.05)
+                if samples and commands.get_subscription_count():
+                    break
+            assert samples and samples[-1].reason == "protective_cbf_failure", log_path.read_text()
+            held = send(pressed=True, duration=0.25)
+            assert held and all(r.reason == "protective_cbf_failure" for r in held)
+            released = send(pressed=False, duration=0.4)
+            engaged = send(pressed=True, duration=0.2)
+            assert released and all(not r.motion_enabled for r in released)
+            if persistent:
+                assert engaged and all(r.reason == "protective_cbf_failure"
+                                       for r in released + engaged)
+                assert any(row["protective_recovery_probe"]
+                           and row["status"] == "timing_overrun"
+                           and row["protective_verified_hold_cycles"] == 0
+                           for row in statuses)
+            else:
+                assert any(r.reason == "position_hold" for r in released), log_path.read_text()
+                assert any(r.reason == "active" and r.motion_enabled for r in engaged)
+            if outside_table_domain:
+                assert any(row["protective_recovery_probe"] and row["actual_command_verified"]
+                           and row["outside_domain_rows"] > 0 and row["recovery_rows"] == 0
+                           for row in statuses)
+            assert process.poll() is None
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGINT)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            node.destroy_node()
+            rclpy.shutdown()
+    assert process.returncode == 0, log_path.read_text()
+
+
 @pytest.mark.parametrize("case", ["single", "asymmetric", "overlapping_bases"])
 def test_inter_arm_participant_and_world_geometry_contract(case):
     with tempfile.TemporaryDirectory() as directory:
@@ -245,7 +344,7 @@ def test_inter_arm_participant_and_world_geometry_contract(case):
             "ros2",
             "run",
             "teleop_controllers",
-            "cartesian_pd_controller",
+            "cartesian_tracking_controller",
             "--ros-args",
             "-p",
             "backend:=mock",
@@ -310,7 +409,7 @@ def test_independent_dual_profile_routes_geometry_in_both_mock_owners(tmp_path):
     namespace = "/cbf_independent_" + uuid.uuid4().hex
     rclpy.init()
     node = Node("independent_cbf_observer_" + uuid.uuid4().hex)
-    args = ["ros2", "run", "teleop_controllers", "cartesian_pd_controller",
+    args = ["ros2", "run", "teleop_controllers", "cartesian_tracking_controller",
             "--ros-args", "-p", "backend:=mock", "-p", "mode:=dual"]
     for side in received:
         node.create_subscription(
@@ -353,7 +452,7 @@ def test_independent_dual_profile_routes_geometry_in_both_mock_owners(tmp_path):
 
 
 @pytest.mark.parametrize("invalid_domain", [False, True])
-@pytest.mark.parametrize("control_law", ["cartesian_pd", "inverse_dynamics"])
+@pytest.mark.parametrize("control_law", ["cartesian_tracking", "inverse_dynamics"])
 def test_shadow_observes_without_changing_nominal_output(
     invalid_domain, control_law
 ):
@@ -394,7 +493,7 @@ def test_shadow_observes_without_changing_nominal_output(
                         "ros2",
                         "run",
                         "teleop_controllers",
-                        "cartesian_pd_controller",
+                        "cartesian_tracking_controller",
                         "--ros-args",
                         "-r",
                         "__ns:=" + namespace,
@@ -507,7 +606,7 @@ def test_hardware_commissioning_rejects_before_connection(parameters, expected):
             "ros2",
             "run",
             "teleop_controllers",
-            "cartesian_pd_controller",
+            "cartesian_tracking_controller",
             "--ros-args",
             "-p",
             "backend:=hardware",
@@ -533,7 +632,7 @@ def test_dual_hardware_commissioning_rejects_pair_before_connection(
     right_enabled, right_mode
 ):
     args = [
-        "ros2", "run", "teleop_controllers", "cartesian_pd_controller",
+        "ros2", "run", "teleop_controllers", "cartesian_tracking_controller",
         "--ros-args", "-p", "backend:=hardware",
         "-p", "mode:=dual", "-p", "left.cbf_enabled:=true",
         "-p", "left.cbf_commissioning_mode:=filtered",
@@ -577,7 +676,7 @@ def test_bounded_recovery_stays_active_inside_clearance_and_accepts_retreat(tmp_
     node.create_subscription(TrackingSample, namespace + "/left/tracking_samples", tracking.append, 4096)
     publisher = node.create_publisher(CartesianTeleopCommand,
                                       namespace + "/left/cartesian_teleop_command", 10)
-    args = ["ros2", "run", "teleop_controllers", "cartesian_pd_controller", "--ros-args",
+    args = ["ros2", "run", "teleop_controllers", "cartesian_tracking_controller", "--ros-args",
             "-p", "backend:=mock", "-p", "mode:=dual"]
     for side in ("left", "right"):
         args += ["-p", side + ".namespace:=" + namespace + "/" + side,
@@ -640,7 +739,7 @@ def test_single_bounded_recovery_requires_no_peer(tmp_path, torque_method):
     node.create_subscription(String,namespace+"/cbf_status",
                              lambda m: received.append(json.loads(m.data)),100)
     with (tmp_path/"owner.log").open("w") as log:
-        process=subprocess.Popen(["ros2","run","teleop_controllers","cartesian_pd_controller",
+        process=subprocess.Popen(["ros2","run","teleop_controllers","cartesian_tracking_controller",
             "--ros-args","-r","__ns:="+namespace,"-p","backend:=mock","-p","cbf_enabled:=true",
             "-p","cbf_config_path:="+str(path)],stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         try:

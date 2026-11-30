@@ -221,7 +221,7 @@ void Configuration::validate() const {
   if (uses_body_volumes) {
     for (const auto& volume : body_spheres)
       if (volume.used_for_capsule_table())
-        table_rows += volume.span.isZero(0) ? 1 : 2;
+        table_rows += (volume.span.isZero(0) ? 1 : 2) * (volume.opening_axis.isZero(0) ? 1 : 2);
   } else {
     table_rows = 2 * capsules.size();
   }

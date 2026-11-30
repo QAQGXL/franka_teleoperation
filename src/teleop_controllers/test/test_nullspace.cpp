@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "teleop_controllers/cartesian_pd_controller.hpp"
+#include "teleop_controllers/cartesian_tracking_controller.hpp"
 #include "teleop_controllers/orientation_only_controller.hpp"
 namespace ft = teleop_controllers;
 namespace {
@@ -24,9 +24,9 @@ ft::CartesianReference reference(const ft::ArmState& s) {
 }  // namespace
 TEST(Nullspace, DynamicProjectionPreservesTaskAccelerationWithNonidentityMass) {
   auto s = state();
-  ft::CartesianPdParameters p;
+  ft::CartesianTrackingParameters p;
   p.nullspace_ramp_seconds = .001;
-  ft::CartesianPdController law(p);
+  ft::CartesianTrackingController law(p);
   auto out = law.compute(s, reference(s), .001);
   ASSERT_EQ(out.fault, ft::StateFault::none);
   ASSERT_GT(out.torque.norm(), .01);
@@ -38,10 +38,10 @@ TEST(Nullspace, DynamicProjectionPreservesTaskAccelerationWithNonidentityMass) {
 TEST(Nullspace, UniformCapAndRankLossStayFinite) {
   auto s = state();
   s.jacobian.row(5).setZero();
-  ft::CartesianPdParameters p;
+  ft::CartesianTrackingParameters p;
   p.nullspace_max_torque = .05;
   p.nullspace_ramp_seconds = .001;
-  ft::CartesianPdController law(p);
+  ft::CartesianTrackingController law(p);
   const auto out = law.compute(s, reference(s), .001);
   EXPECT_TRUE(out.torque.allFinite());
   EXPECT_LE(out.torque.cwiseAbs().maxCoeff(), .05 + 1e-12);
@@ -49,11 +49,11 @@ TEST(Nullspace, UniformCapAndRankLossStayFinite) {
 }
 TEST(Nullspace, RampResetsInBothCartesianModesAndUsesConfiguredHome) {
   auto s = state();
-  ft::CartesianPdParameters p;
+  ft::CartesianTrackingParameters p;
   p.home_joint_position = s.q;
   p.home_joint_position[6] += .4;
   ASSERT_TRUE(p.valid());
-  ft::CartesianPdController law(p);
+  ft::CartesianTrackingController law(p);
   ft::OrientationOnlyController orientation(p);
   const auto first = law.compute(s, reference(s), .001).torque;
   for (int i = 0; i < 300; ++i)
@@ -71,10 +71,10 @@ TEST(Nullspace, LimitRepulsionAndInvalidMassAreHandled) {
   s.mass.setIdentity();
   s.jacobian.setZero();
   s.q[0] = teleop_controllers::kJointLower[0] + .01;
-  ft::CartesianPdParameters p;
+  ft::CartesianTrackingParameters p;
   p.home_joint_position = s.q;
   p.nullspace_ramp_seconds = .001;
-  ft::CartesianPdController law(p);
+  ft::CartesianTrackingController law(p);
   EXPECT_GT(law.compute(s, reference(s), .001).torque[0], 0);
   s.mass(0, 0) = -1;
   EXPECT_NE(law.compute(s, reference(s), .001).fault, ft::StateFault::none);
@@ -83,11 +83,11 @@ TEST(Nullspace, LimitRepulsionAndInvalidMassAreHandled) {
 }
 
 TEST(CartesianEffort, LargePoseAndVelocityErrorsHaveBoundedWrench) {
-  ft::CartesianPdParameters p;
-  ft::CartesianPdController unlimited(p);
+  ft::CartesianTrackingParameters p;
+  ft::CartesianTrackingController unlimited(p);
   EXPECT_FALSE(p.cartesian_wrench_limits_enabled);
   p.cartesian_wrench_limits_enabled = true;
-  ft::CartesianPdController law(p);
+  ft::CartesianTrackingController law(p);
   ft::ArmState s;
   s.jacobian.leftCols<6>().setIdentity();
   auto target = reference(s);

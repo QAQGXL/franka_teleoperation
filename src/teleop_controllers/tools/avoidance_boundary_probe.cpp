@@ -66,13 +66,16 @@ int main(int argc, char** argv) {
         }
         double h = 1e100;
         if (config.uses_body_volumes) {
-          const auto snapshot = cbf::collision_snapshot(view, config);
-          for (int i = 0; i < snapshot.count; ++i) {
-            if (!config.body_spheres[i].used_for_capsule_table())
+          for (const auto& volume : config.body_spheres) {
+            if (!volume.used_for_capsule_table())
               continue;
-            const auto& volume = snapshot.spheres[i];
-            const double bottom = volume.position.z() + std::min(0., volume.span.z()) - volume.radius;
-            h = std::min(h, bottom - config.table.height - config.table.clearance);
+            const auto endpoints = cbf::table_volume_endpoints(volume, view, config);
+            for (int i = 0; i < endpoints.count; ++i) {
+              const auto& endpoint = endpoints.points[i];
+              const auto p = cbf::point_kinematics(view, endpoint, config.world_from_base);
+              h = std::min(h, p.position.z() - endpoint.radius - config.table.height -
+                                  config.table.clearance);
+            }
           }
         } else {
           for (const auto& capsule : config.capsules)

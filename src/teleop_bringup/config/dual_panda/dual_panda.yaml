@@ -33,7 +33,7 @@ arms:
 controller:
   config_file: package://teleop_controllers/config/dual_panda/controllers.yaml
   dynamics_model_file: package://teleop_controllers/config/panda_umi.urdf
-  cartesian_control_law: cartesian_pd  # Choices: cartesian_pd, inverse_dynamics.
+  cartesian_control_law: cartesian_tracking  # Choices: cartesian_tracking, inverse_dynamics.
   torque_limit_scale: 0.35
   torque_rate_limit_scale: 0.35
   home_joint_position: [0.0, -0.7854, 0.0, -2.3562, 0.0, 1.5708, 0.7854]

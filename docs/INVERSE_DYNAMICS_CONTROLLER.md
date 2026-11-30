@@ -5,7 +5,7 @@ The runtime now supplies both Cartesian laws with the native
 below preserve the model used at the time of that earlier experiment.
 
 The arm owner supports two teleoperation laws through
-`controller.cartesian_control_law`: `cartesian_pd` (the existing default)
+`controller.cartesian_control_law`: `cartesian_tracking` (the existing default)
 and `inverse_dynamics`. The selection applies to ordinary Cartesian and
 orientation-only teleoperation. Each arm can override it through
 `arm_settings.<arm>.controller`. Release holding, homing, input gates, final

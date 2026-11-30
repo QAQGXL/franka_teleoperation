@@ -354,11 +354,21 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
           Family::table, c, h, hdot + c.alpha1 * h, p.jacobian.row(2).transpose(), nullptr);
     };
     if (config_.uses_body_volumes) {
-      for (size_t i = 0; i < config_.body_spheres.size(); ++i)
-        if (const auto& volume = config_.body_spheres[i]; volume.used_for_capsule_table() &&
-            (!table_endpoint(bodies_[i], body_radii_[i]) ||
-             (!volume.span.isZero(0) && !table_endpoint(body_ends_[i], body_radii_[i]))))
-          return set_;
+      for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
+        const auto& volume = config_.body_spheres[i];
+        if (!volume.used_for_capsule_table())
+          continue;
+        if (volume.opening_axis.isZero(0)) {
+          if (!table_endpoint(bodies_[i], body_radii_[i]) ||
+              (!volume.span.isZero(0) && !table_endpoint(body_ends_[i], body_radii_[i])))
+            return set_;
+          continue;
+        }
+        const auto endpoints = table_volume_endpoints(volume, m, config_);
+        for (int endpoint = 0; endpoint < endpoints.count; ++endpoint)
+          if (!table_endpoint(workspace->evaluate(endpoints.points[endpoint]), volume.radius))
+            return set_;
+      }
     } else {
       for (const auto& capsule : config_.capsules)
         for (int endpoint = 0; endpoint < 2; ++endpoint)

@@ -2,7 +2,7 @@ controller:
   # Runtime M/c/g come from this OSCBF URDF for both nominal control and CBF.
   dynamics_model_file: package://teleop_controllers/config/panda_oscbf.urdf
   # Teleoperation law; release holding, homing and actuator clipping are shared.
-  cartesian_control_law: cartesian_pd  # cartesian_pd or inverse_dynamics
+  cartesian_control_law: cartesian_tracking  # cartesian_tracking or inverse_dynamics
   # Inverse dynamics: physical K, base-frame xyz/rotation xyz; modal damping from M/K.
   inverse_dynamics_stiffness: [1000.0, 1000.0, 1000.0, 100.0, 100.0, 100.0]  # N/m, Nm/rad
   inverse_dynamics_damping_ratio: 1.0  # Scalar ratio in every mass-normalized mode.
