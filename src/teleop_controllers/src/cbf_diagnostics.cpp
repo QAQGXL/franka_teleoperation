@@ -16,6 +16,8 @@ const char* family_name(cbf_safety_filter::Family f) {
       return "joint_acceleration";
     case F::table:
       return "table";
+    case F::platform:
+      return "platform";
     case F::obstacle:
       return "obstacle";
     case F::self_collision:
@@ -164,6 +166,8 @@ void write_cbf_terminal_snapshot(std::ostream& out, const CbfTerminalSnapshot& s
     number(s.peer.spheres[i].radius);
     out << ",\"span\":";
     vector(s.peer.spheres[i].span);
+    out << ",\"opening_span\":";
+    vector(s.peer.spheres[i].opening_span);
     out << '}';
   }
   out << "]}";

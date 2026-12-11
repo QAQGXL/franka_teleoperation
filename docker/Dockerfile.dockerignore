@@ -1,0 +1,12 @@
+**
+!third_party.repos
+!scripts/
+!scripts/fetch_teleop_dependencies.sh
+!scripts/apply_teleop_dependency_patches.sh
+!patches/
+!patches/libfranka-0.9.2-*.patch
+!src/
+!src/**
+src/third_party/
+**/__pycache__/
+**/.pytest_cache/

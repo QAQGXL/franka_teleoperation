@@ -88,9 +88,9 @@ Vec6 ReferenceNormals::project(Vec6 step) const noexcept {
       return Vec6::Zero();
   return step;
 }
-BodySphere position_body_volume(const BodySphere& definition, const ModelView& m,
+PositionedBodyVolume position_body_volume(const BodySphere& definition, const ModelView& m,
                                 const Configuration& c) noexcept {
-  auto volume = definition;
+  PositionedBodyVolume volume{definition};
   if (definition.opening_axis.isZero(0))
     return volume;
   constexpr double full_opening = .08;
@@ -109,16 +109,15 @@ BodySphere position_body_volume(const BodySphere& definition, const ModelView& m
     low = std::max(0., sample.width - width_error);
     high = std::min(full_opening, sample.width + width_error);
   }
-  volume.offset += definition.opening_axis * ((low + high) * .25);
-  volume.radius += (high - low) * .25;
+  volume.offset += definition.opening_axis * (low * .5);
+  volume.opening_span = definition.opening_axis * ((high - low) * .5);
   return volume;
 }
 
 TableVolumeEndpoints table_volume_endpoints(const BodySphere& body, const ModelView& model,
                                             const Configuration& config) noexcept {
   const auto positioned = position_body_volume(body, model, config);
-  const Eigen::Vector3d travel =
-      body.opening_axis * (positioned.radius - body.radius);
+  const auto& travel = positioned.opening_span;
   // For a fixed opening interval, point kinematics and the table row are
   // affine in the offset. The corners cover intermediate openings and span.
   TableVolumeEndpoints endpoints;
@@ -127,7 +126,7 @@ TableVolumeEndpoints table_volume_endpoints(const BodySphere& body, const ModelV
     if (!body.span.isZero(0))
       endpoints.points[endpoints.count++] = {body.frame, start + body.span, body.radius};
   };
-  add(positioned.offset - travel);
+  add(positioned.offset);
   if (!travel.isZero(0))
     add(positioned.offset + travel);
   return endpoints;
@@ -159,6 +158,8 @@ PeerSnapshot collision_snapshot(const ModelView& m, const Configuration& c) noex
     s.group = b.frame + 1;
     s.span = c.world_from_base.linear() *
              (b.frame < 0 ? b.span : (m.poses[b.frame].linear() * b.span).eval());
+    if (b.frame >= 0)
+      s.opening_span = c.world_from_base.linear() * m.poses[b.frame].linear() * b.opening_span;
     if (b.frame < 0) {
       s.position = c.world_from_base * b.offset;
       s.velocity.setZero();
@@ -167,7 +168,8 @@ PeerSnapshot collision_snapshot(const ModelView& m, const Configuration& c) noex
       s.position = p.position;
       s.velocity = p.velocity;
     }
-    out.valid &= s.position.allFinite() && s.velocity.allFinite();
+    out.valid &= s.position.allFinite() && s.velocity.allFinite() && s.span.allFinite() &&
+                 s.opening_span.allFinite();
   }
   return out;
 }

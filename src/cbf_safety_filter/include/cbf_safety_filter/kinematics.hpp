@@ -32,7 +32,11 @@ struct SingularityKinematics {
 // 1 / trace((J_normalized J_normalized^T)^-1), a smooth lower bound
 // on sigma_min^2 in the full-rank domain. Analytic joint/directional derivatives.
 SingularityKinematics singularity_kinematics(const ModelView&, double length) noexcept;
-BodySphere position_body_volume(const BodySphere&, const ModelView&, const Configuration&) noexcept;
+struct PositionedBodyVolume : BodySphere {
+  Eigen::Vector3d opening_span{Eigen::Vector3d::Zero()};
+};
+PositionedBodyVolume position_body_volume(const BodySphere&, const ModelView&,
+                                          const Configuration&) noexcept;
 struct TableVolumeEndpoints {
   std::array<PointDefinition, 4> points{};
   int count{0};

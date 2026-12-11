@@ -1,0 +1,10 @@
+**
+!docker/
+!docker/fr3.repos
+!patches/
+!patches/libfranka-0.18.0-teleop.patch
+!src/
+!src/**
+src/third_party/
+**/__pycache__/
+**/.pytest_cache/

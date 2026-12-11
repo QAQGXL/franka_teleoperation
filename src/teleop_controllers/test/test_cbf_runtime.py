@@ -333,6 +333,110 @@ def test_single_arm_rearms_only_after_cbf_overrun_clears(
     assert process.returncode == 0, log_path.read_text()
 
 
+@pytest.mark.parametrize("first_released", ["left", "right"])
+def test_dual_recovery_waits_for_both_releases(tmp_path, first_released):
+    source = Path(__file__).parents[2] / "cbf_safety_filter/config/dual_panda/cbf.yaml"
+    data = yaml.safe_load(source.read_text())
+    sides = ("left", "right")
+    for side in sides:
+        geometry = source.parent / data["geometry"]["files_by_controller"][side]
+        data["geometry"]["files_by_controller"][side] = str(geometry)
+    data["execution"].update(max_filter_time_us=20_000, max_callback_time_us=100_000,
+                             max_model_age_us=100_000)
+    data["constraints"]["inter_arm_collision"].update(max_peer_age_us=100_000,
+                                                       max_peer_skew_us=100_000)
+    path = tmp_path / "dual.yaml"
+    path.write_text(yaml.safe_dump(data))
+    namespace = "/cbf_dual_recovery_" + uuid.uuid4().hex
+    samples = {side: [] for side in sides}
+    statuses = {side: [] for side in sides}
+    publishers = {}
+    sequence = 0
+    args = ["ros2", "run", "teleop_controllers", "cartesian_tracking_controller",
+            "--ros-args", "-p", "backend:=mock", "-p", "mode:=dual"]
+    rclpy.init()
+    node = Node("dual_recovery_observer_" + uuid.uuid4().hex)
+    for side in sides:
+        prefix = namespace + "/" + side
+        node.create_subscription(
+            TrackingSample, prefix + "/tracking_status", samples[side].append, 10)
+        node.create_subscription(
+            String, prefix + "/cbf_status",
+            lambda msg, side=side: statuses[side].append(json.loads(msg.data)), 10)
+        publishers[side] = node.create_publisher(
+            CartesianTeleopCommand, prefix + "/cartesian_teleop_command", 10)
+        args += ["-p", side + ".namespace:=" + prefix,
+                 "-p", side + ".cbf_enabled:=true",
+                 "-p", side + ".cbf_config_path:=" + str(path)]
+
+    def send(released, duration):
+        nonlocal sequence
+        starts = {side: len(samples[side]) for side in sides}
+        until = time.monotonic() + duration
+        next_send = 0
+        while time.monotonic() < until:
+            stamp = time.monotonic_ns()
+            if stamp >= next_send:
+                sequence += 1
+                for side in sides:
+                    msg = CartesianTeleopCommand(
+                        target_pose=samples[side][-1].measured_pose,
+                        motion_enabled=side not in released, trigger_released=side in released,
+                        input_valid=True, source_time_valid=True, clock_sync_valid=True,
+                        source_time_pc_monotonic_ns=stamp, openxr_location_time_ns=stamp,
+                        session_id="dual-recovery-test", sequence=sequence,
+                    )
+                    msg.header.frame_id = samples[side][-1].header.frame_id
+                    publishers[side].publish(msg)
+                next_send = stamp + 10_000_000
+            rclpy.spin_once(node, timeout_sec=.002)
+        return {side: samples[side][starts[side]:] for side in sides}
+
+    log_path = tmp_path / "owner.log"
+    with log_path.open("w") as log:
+        process = subprocess.Popen(
+            args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            env={**os.environ, "LD_PRELOAD": os.environ["TELEOP_TEST_CBF_OVERRUN_LIBRARY"],
+                 "TELEOP_TEST_CBF_OVERRUN_ONE_OWNER": "1"},
+        )
+        try:
+            until = time.monotonic() + 5
+            while time.monotonic() < until and process.poll() is None:
+                rclpy.spin_once(node, timeout_sec=.02)
+                if all(samples[side] and samples[side][-1].reason == "protective_cbf_failure"
+                       and publishers[side].get_subscription_count() for side in sides):
+                    break
+            else:
+                pytest.fail(log_path.read_text())
+            held = send({first_released}, .35)
+            for rows in held.values():
+                assert rows and all(r.reason == "protective_cbf_failure" and not r.motion_enabled
+                                    for r in rows), log_path.read_text()
+            assert any(r["protective_recovery_probe"] and r["peer_valid"]
+                       and r["actual_command_verified"] for r in statuses[first_released])
+            released = send(set(sides), .65)
+            engaged = send(set(), .2)
+            for side in sides:
+                assert any(r.reason == "position_hold" for r in released[side]), log_path.read_text()
+                assert all(not r.motion_enabled for r in released[side])
+                assert any(r.reason == "active" and r.motion_enabled for r in engaged[side])
+                assert any(r["protective_recovery_probe"] and r["peer_valid"]
+                           and r["actual_command_verified"]
+                           and r["inter_arm_enabled"] for r in statuses[side])
+            assert process.poll() is None
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGINT)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            node.destroy_node()
+            rclpy.shutdown()
+    assert process.returncode == 0, log_path.read_text()
+
+
 @pytest.mark.parametrize("case", ["single", "asymmetric", "overlapping_bases"])
 def test_inter_arm_participant_and_world_geometry_contract(case):
     with tempfile.TemporaryDirectory() as directory:

@@ -29,8 +29,8 @@
   <rect x="585" y="227" width="333" height="253" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
   <path d="M500 191V211H248V227" class="flow"/>
   <path d="M500 211H752V227" class="flow"/>
-  <text x="248" y="254" class="label">/panda_left</text>
-  <text x="752" y="254" class="label">/panda_right</text>
+  <text x="248" y="254" class="label">/robot_left</text>
+  <text x="752" y="254" class="label">/robot_right</text>
   <rect x="133" y="265" width="230" height="35" rx="8" fill="#f7fbff" stroke="#adc1d0"/>
   <text x="248" y="288">pose mapper · hand worker</text>
   <rect x="637" y="265" width="230" height="35" rx="8" fill="#f7fbff" stroke="#adc1d0"/>
@@ -39,8 +39,8 @@
   <text x="500" y="335" class="label">Shared arm controller process</text>
   <rect x="133" y="357" width="230" height="52" rx="8" fill="#fffaf0" stroke="#b5a178"/>
   <rect x="637" y="357" width="230" height="52" rx="8" fill="#fffaf0" stroke="#b5a178"/>
-  <text x="248" y="389">robot controller · safety filter</text>
-  <text x="752" y="389">robot controller · safety filter</text>
+  <text x="248" y="389">controller · safety filter</text>
+  <text x="752" y="389">controller · safety filter</text>
   <path d="M248 300V357" class="flow"/>
   <path d="M752 300V357" class="flow"/>
   <path d="M372 387H628" class="peer"/>
@@ -54,8 +54,8 @@
   <path d="M752 409V567" class="flow"/>
   <rect x="135" y="567" width="226" height="44" rx="9" fill="#e8edf0"/>
   <rect x="639" y="567" width="226" height="44" rx="9" fill="#e8edf0"/>
-  <text x="248" y="595" class="label">Left Panda and Hand</text>
-  <text x="752" y="595" class="label">Right Panda and Hand</text>
+  <text x="248" y="595" class="label">Left Robot and Hand</text>
+  <text x="752" y="595" class="label">Right Robot and Hand</text>
   <path d="M125 657H178" class="flow"/>
   <text x="247" y="663" class="small">Control path</text>
   <path d="M388 657H441" class="record"/>

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "cbf_safety_filter/recovery_projection.hpp"
 #include "cbf_safety_filter/safety_filter.hpp"
 #include "fixture.hpp"
@@ -381,11 +383,51 @@ TEST(CapsuleCover, FreshWidthMovesEachFingerAndStaleWidthCoversFullTravel) {
   view.timestamp_ns = 50000000;
   view.finger_opening = {.06, 49000000};
   auto fresh = cbf::position_body_volume(finger, view, c);
-  EXPECT_NEAR(fresh.offset.y(), .03, 1e-12);
-  EXPECT_LT(fresh.radius, .016);
+  EXPECT_NEAR(fresh.offset.y(), .0289, 1e-12);
+  EXPECT_NEAR(fresh.opening_span.y(), .0022, 1e-12);
+  EXPECT_EQ(fresh.radius, finger.radius);
   EXPECT_EQ(fresh.span, finger.span);
   view.finger_opening = {.06, 1};
   auto stale = cbf::position_body_volume(finger, view, c);
-  EXPECT_NEAR(stale.offset.y(), .02, 1e-12);
-  EXPECT_NEAR(stale.radius, finger.radius + .02, 1e-12);
+  EXPECT_EQ(stale.offset, finger.offset);
+  EXPECT_EQ(stale.radius, finger.radius);
+  EXPECT_EQ(stale.span, finger.span);
+  EXPECT_EQ(stale.opening_span, .04 * Eigen::Vector3d::UnitY());
+}
+
+TEST(CapsuleCover, StaleWidthAllowsEndOnApproachAndCoversIntermediateOpenings) {
+  cbf::Configuration c;
+  c.uses_body_volumes = c.inter_arm.enabled = true;
+  c.inter_arm.clearance = .01;
+  cbf::BodySphere finger;
+  finger.frame = 0;
+  finger.radius = .01;
+  finger.span.z() = .07;
+  finger.opening_axis.y() = 1.;
+  c.body_spheres = {finger};
+
+  auto m = plant(0.);
+  auto remote = cbf::collision_snapshot(m.view(), c);
+  ASSERT_TRUE(remote.valid);
+  EXPECT_EQ(remote.spheres[0].opening_span, .04 * Eigen::Vector3d::UnitY());
+  EXPECT_EQ(remote.spheres[0].radius, finger.radius);
+  cbf::ConstraintBuilder builder(c, false);
+  const cbf::TorqueBounds wide{cbf::Vec7::Constant(-100), cbf::Vec7::Constant(100)};
+  const auto closest_gap = [&]() {
+    const auto& set = builder.build(m.view(), .001, remote.timestamp_ns, &wide, &remote);
+    EXPECT_EQ(set.status, cbf::Status::solved_hard);
+    double gap = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < set.count; ++i)
+      if (set.rows[i].family == cbf::Family::inter_arm)
+        gap = std::min(gap, set.rows[i].h);
+    return gap;
+  };
+  remote.spheres[0].position.z() = .105;
+  EXPECT_NEAR(closest_gap(), .005, 1e-12);
+
+  // The peer lies between the two extremes of the local opening sweep.
+  remote.spheres[0].position = {.025, .02, .02};
+  remote.spheres[0].opening_span.setZero();
+  remote.spheres[0].span.setZero();
+  EXPECT_NEAR(closest_gap(), -.005, 1e-12);
 }

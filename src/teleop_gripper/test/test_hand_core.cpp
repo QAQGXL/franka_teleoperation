@@ -64,6 +64,24 @@ TEST(Hand, CalibrationNeedsBothConfirmationsAndNeutral) {
   f.input(0);
   EXPECT_EQ(f.input(.8).operation, ft::HandOperation::close);
 }
+TEST(Hand, Fr3CalibrationReadbackAtOpenEndpoint) {
+  for (const auto& reading : {std::array<double, 2>{0.0799230337, 0.079895623},
+                              std::array<double, 2>{0.0800403878, 0.0800158605}}) {
+    Fixture f;
+    ASSERT_EQ(f.core.calibrate(true, true).operation, ft::HandOperation::calibrate);
+    f.core.complete(ft::HandOperation::calibrate, true, true, reading[0], reading[1], f.now);
+#ifdef TELEOP_BUILD_FR3
+    ASSERT_TRUE(f.core.calibrated());
+    EXPECT_DOUBLE_EQ(f.core.width(), reading[1]);
+    f.input(0);
+    const auto request = f.input(-.8);
+    EXPECT_EQ(request.operation, ft::HandOperation::open);
+    EXPECT_DOUBLE_EQ(request.width, reading[1]);
+#else
+    EXPECT_FALSE(f.core.calibrated());
+#endif
+  }
+}
 TEST(Hand, ForceIsExplicitlyConfiguredAndOpeningRemainsAvailable) {
   Fixture f;
   f.core = ft::HandCore(ft::HandParameters{});

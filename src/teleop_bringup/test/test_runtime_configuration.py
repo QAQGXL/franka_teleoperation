@@ -114,12 +114,18 @@ class RuntimeConfigurationTest(unittest.TestCase):
             settings["controller"]["dynamics_model_file"],
             "package://teleop_controllers/config/panda_umi.urdf",
         )
+        models = {}
         for arm in arms:
             local = settings.get("arm_settings", {}).get(arm.name, {})
-            self.assertNotIn("dynamics_model_file", local.get("controller", {}))
+            controller = {**settings["controller"], **local.get("controller", {})}
+            models[arm.parameters["controller_id"]] = controller["dynamics_model_file"]
+        self.assertEqual(models, {
+            "left": "package://teleop_controllers/config/panda_umi.urdf",
+            "right": "package://teleop_controllers/config/panda_oscbf.urdf",
+        })
         self.assertEqual(set(settings["controller"]), ALLOWED["controller"])
         self.assertEqual(set(settings["hand"]), ALLOWED["hand"] - {"mock_object_width_m"})
-        self.assertEqual([a.parameters["velocity_filter_cutoff_hz"] for a in arms], [5.0, 10.0])
+        self.assertEqual([a.parameters["velocity_filter_cutoff_hz"] for a in arms], [5.0, 5.0])
 
     def test_profile_layers_and_derived_routes(self):
         root = self.path.parent

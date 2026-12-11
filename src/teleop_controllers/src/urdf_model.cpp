@@ -17,7 +17,7 @@ namespace {
 using Element = tinyxml2::XMLElement;
 void require(bool condition, const char* message) {
   if (!condition)
-    throw std::invalid_argument(std::string("invalid Panda URDF: ") + message);
+    throw std::invalid_argument(std::string("invalid arm URDF: ") + message);
 }
 std::string attribute(const Element* element, const char* key) {
   require(element && element->Attribute(key), "missing element/attribute");
@@ -55,7 +55,9 @@ Eigen::Affine3d origin(const Element* element) {
 }
 }  // namespace
 
-UrdfPandaModel::UrdfPandaModel(const std::string& filename) : filename_(filename) {
+UrdfPandaModel::UrdfPandaModel(const std::string& filename, Eigen::Vector3d gravity)
+    : filename_(filename), gravity_(gravity) {
+  require(gravity_.allFinite(), "nonfinite gravity");
   std::ifstream file(filename, std::ios::binary);
   require(bool(file), "cannot open model file");
   const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -72,6 +74,7 @@ UrdfPandaModel::UrdfPandaModel(const std::string& filename) : filename_(filename
   std::map<std::string, const Element*> links;
   for (auto* e = robot->FirstChildElement("link"); e; e = e->NextSiblingElement("link"))
     require(links.emplace(attribute(e, "name"), e).second, "duplicate link");
+  prefix_ = links.count("fr3v2_link0") ? "fr3v2_" : "panda_";
   require(!links.empty() && links.size() <= kMaxBodies, "unsupported link count");
   struct Joint {
     std::string name, parent, child, type;
@@ -88,7 +91,7 @@ UrdfPandaModel::UrdfPandaModel(const std::string& filename) : filename_(filename
     require(j.type == "fixed" || j.type == "revolute", "only fixed/revolute joints supported");
     joints.push_back(j);
   }
-  require(links.count("panda_link0") && !children.count("panda_link0"), "wrong root link");
+  require(links.count(prefix_ + "link0") && !children.count(prefix_ + "link0"), "wrong root link");
   joint_bodies_.fill(-1);
   std::set<std::string> visited;
   std::function<void(const std::string&, int, const Joint*)> append;
@@ -103,11 +106,11 @@ UrdfPandaModel::UrdfPandaModel(const std::string& filename) : filename_(filename
       b.ancestors = bodies_[parent].ancestors;
       if (joint->type == "revolute") {
         for (int j = 0; j < 7; ++j)
-          if (joint->name == "panda_joint" + std::to_string(j + 1))
+          if (joint->name == prefix_ + "joint" + std::to_string(j + 1))
             b.joint = j;
         require(b.joint >= 0 && joint_bodies_[b.joint] < 0, "wrong active joint name");
-        require(name == "panda_link" + std::to_string(b.joint + 1) &&
-                    joint->parent == "panda_link" + std::to_string(b.joint),
+        require(name == prefix_ + "link" + std::to_string(b.joint + 1) &&
+                    joint->parent == prefix_ + "link" + std::to_string(b.joint),
                 "wrong active chain");
         const auto* axis = joint->xml->FirstChildElement("axis");
         b.axis = vector(axis ? axis->Attribute("xyz") : nullptr, Eigen::Vector3d::UnitX());
@@ -132,13 +135,13 @@ UrdfPandaModel::UrdfPandaModel(const std::string& filename) : filename_(filename
               "indefinite link inertia");
       b.inertia = transform.linear() * tensor * transform.linear().transpose();
     }
-    if (name == "panda_link8")
+    if (name == prefix_ + "link8")
       flange_ = index;
     for (const auto& child : joints)
       if (child.parent == name)
         append(child.child, index, &child);
   };
-  append("panda_link0", -1, nullptr);
+  append(prefix_ + "link0", -1, nullptr);
   require(visited.size() == links.size(), "disconnected model");
   for (int j : joint_bodies_)
     require(j >= 0, "missing active joint");
@@ -212,7 +215,7 @@ bool UrdfPandaModel::evaluate(const Vector7d& q, const Vector7d& dq,
         b.mass * (s.acceleration + s.alpha.cross(offset) + s.omega.cross(s.omega.cross(offset)));
     const Eigen::Vector3d moment = inertia * s.alpha + s.omega.cross(inertia * s.omega);
     out.state.coriolis.noalias() += jv.transpose() * force + jw.transpose() * moment;
-    out.gravity.noalias() -= jv.transpose() * (b.mass * Eigen::Vector3d(0, 0, -9.81));
+    out.gravity.noalias() -= jv.transpose() * (b.mass * gravity_);
   }
   for (int frame = 0; frame < 9; ++frame) {
     const int body = frame < 7 ? joint_bodies_[frame] : flange_;

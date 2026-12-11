@@ -160,7 +160,7 @@ TEST(HandBackend, BoundedEndpointNoiseDoesNotPreventClosingOrCommandOpening) {
 }
 TEST(HandBackend, OutOfBoundsLiveFeedbackNeverMovesOrRetries) {
   auto device = std::make_shared<ScriptedHand>();
-  device->width = .080011;
+  device->width = .08 + 2 * ft::kWidthReadbackTolerance;
   ft::HandWorker worker(device);
   worker.issue(close_request(0, .02), .08);
   const auto r = collect(worker);

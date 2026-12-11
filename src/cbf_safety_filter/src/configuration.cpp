@@ -114,7 +114,10 @@ void family(const YAML::Node& n, FamilyConfig& f, Family kind) {
   if (kind == Family::acceleration)
     keys(n, {"enabled", "limits_rad_s2"});
   if (kind == Family::table)
-    keys(n, {"enabled", "height_m", "clearance_m", "alpha1", "alpha2"});
+    keys(n, {"enabled", "height_m", "normal_world", "clearance_m", "alpha1", "alpha2"});
+  if (kind == Family::platform)
+    keys(n, {"enabled", "height_m", "clearance_m", "alpha1", "alpha2",
+             "x_min_m", "x_max_m", "y_min_m", "y_max_m"});
   if (kind == Family::obstacle)
     keys(n, {"enabled", "clearance_m", "alpha1", "alpha2"});
   if (kind == Family::self_collision)
@@ -132,6 +135,12 @@ void family(const YAML::Node& n, FamilyConfig& f, Family kind) {
   f.alpha2 = get(n, "alpha2", f.alpha2);
   f.height = get(n, "height_m", f.height);
   f.clearance = get(n, "clearance_m", f.clearance);
+  if (kind == Family::platform) {
+    f.x_min = get(n, "x_min_m", f.x_min);
+    f.x_max = get(n, "x_max_m", f.x_max);
+    f.y_min = get(n, "y_min_m", f.y_min);
+    f.y_max = get(n, "y_max_m", f.y_max);
+  }
 }
 void geometry(const std::filesystem::path& path, Configuration& c) {
   const auto n = YAML::LoadFile(path.string());
@@ -214,18 +223,21 @@ void Configuration::validate() const {
     if (f.enabled)
       rows += count;
   };
+  require(table_normal.allFinite() && std::abs(table_normal.norm() - 1.) < 1e-9,
+          "table normal must be a unit vector");
   check(position, 14);
   check(velocity, 14);
   check(acceleration, 14);
   int table_rows = 0;
   if (uses_body_volumes) {
     for (const auto& volume : body_spheres)
-      if (volume.used_for_capsule_table())
+      if (volume.used_for_capsule_table(table_include_link1))
         table_rows += (volume.span.isZero(0) ? 1 : 2) * (volume.opening_axis.isZero(0) ? 1 : 2);
   } else {
     table_rows = 2 * capsules.size();
   }
   check(table, table_rows);
+  check(platform, table_rows);
   check(obstacles, pairs.size());
   check(self_collision, 0);
   check(inter_arm, 0);
@@ -261,6 +273,10 @@ void Configuration::validate() const {
           "geometry capacity exceeded");
   require(!table.enabled || table_rows > 0,
           "table requires capsule geometry");
+  require(!platform.enabled || uses_body_volumes,
+          "platform requires body-volume geometry");
+  require(platform.x_min < platform.x_max && platform.y_min < platform.y_max,
+          "platform bounds must be finite and increasing");
   require(!obstacles.enabled || !pairs.empty(), "obstacles require explicit collision pairs");
   const auto point = [&](int frame, const Eigen::Vector3d& v, double radius) {
     require(frame >= 0 && frame < kFrames && v.allFinite() && std::isfinite(radius) && radius > 0,
@@ -293,8 +309,10 @@ Configuration load_configuration(const std::string& path, const std::string& con
            "constraints", "geometry", "diagnostics", "failure_policy"});
   auto r = n["robot"];
   keys(r, {"model", "joints", "gravity_command_convention"});
-  choice(r, "model", "panda");
-  require(get(r, "joints", 0) == 7, "CBF requires seven Panda joints");
+  const auto model = get(r, "model", std::string{});
+  require(model == "panda" || model == "fr3", "unsupported model");
+  c.table_include_link1 = model == "fr3";
+  require(get(r, "joints", 0) == 7, "CBF requires seven joints");
   choice(r, "gravity_command_convention", "externally_gravity_compensated");
   auto e = n["execution"];
   keys(e, {"mode", "safety_torque_computation_method", "fallback_strategy", "max_constraints",
@@ -349,8 +367,8 @@ Configuration load_configuration(const std::string& path, const std::string& con
   keys(v, {"hard_row_tolerance"});
   c.hard_tolerance = get(v, "hard_row_tolerance", c.hard_tolerance);
   auto co = n["constraints"];
-  keys(co, {"joint_position", "joint_velocity", "joint_acceleration", "table", "obstacles",
-            "self_collision", "inter_arm_collision", "singularity"});
+  keys(co, {"joint_position", "joint_velocity", "joint_acceleration", "table", "platform",
+            "obstacles", "self_collision", "inter_arm_collision", "singularity"});
   c.position.enabled = c.velocity.enabled = true;
   family(co["joint_position"], c.position, Family::position);
   family(co["joint_velocity"], c.velocity, Family::velocity);
@@ -362,6 +380,9 @@ Configuration load_configuration(const std::string& path, const std::string& con
     c.velocity_limits = vector<7>(co["joint_velocity"]["maximum_limits_rad_s"]);
   family(co["joint_acceleration"], c.acceleration, Family::acceleration);
   family(co["table"], c.table, Family::table);
+  if (co["table"] && co["table"]["normal_world"])
+    c.table_normal = vector<3>(co["table"]["normal_world"]);
+  family(co["platform"], c.platform, Family::platform);
   family(co["obstacles"], c.obstacles, Family::obstacle);
   if (co["joint_acceleration"] && co["joint_acceleration"]["limits_rad_s2"])
     c.acceleration_limits = vector<7>(co["joint_acceleration"]["limits_rad_s2"]);

@@ -15,6 +15,7 @@ enum class Family {
   velocity,
   acceleration,
   table,
+  platform,
   obstacle,
   self_collision,
   inter_arm,
@@ -58,6 +59,7 @@ struct WorldSphere {
   double radius{0};
   int group{0};                                   // Performance grouping only.
   Eigen::Vector3d span{Eigen::Vector3d::Zero()};  // Capsule endpoint minus start.
+  Eigen::Vector3d opening_span{Eigen::Vector3d::Zero()};  // Full uncertain opening travel.
 };
 // Value snapshot: one writer/reader per link; no torque candidates are exchanged.
 struct PeerSnapshot {

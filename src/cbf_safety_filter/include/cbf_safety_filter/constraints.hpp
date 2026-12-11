@@ -38,10 +38,11 @@ class ConstraintBuilder {
   std::vector<std::pair<int, int>> self_pairs_;
   ConstraintSet set_;
   Eigen::LLT<Mat7> mass_;
-  std::array<PointKinematics, kMaxPoints> points_{}, bodies_, body_ends_;
+  using VolumeCorners = std::array<PointKinematics, 4>;
+  std::array<PointKinematics, kMaxPoints> points_{};
+  std::array<VolumeCorners, kMaxPoints> body_corners_;
   std::array<double, kMaxPoints> body_radii_{};
-  bool capsule_row(const PointKinematics&, const PointKinematics&, const PointKinematics&,
-                   const PointKinematics&, double radius, Family, const FamilyConfig&,
+  bool capsule_row(const VolumeCorners&, const VolumeCorners&, double radius, Family, const FamilyConfig&,
                    const TorqueBounds*) noexcept;
 };
 }  // namespace cbf_safety_filter

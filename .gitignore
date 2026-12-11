@@ -2,6 +2,7 @@ build/
 install/
 .workspace-artifacts-*/
 log/
+teleop_data/
 android/quest_teleop/.gradle/
 android/quest_teleop/local.properties
 android/quest_teleop/**/build/

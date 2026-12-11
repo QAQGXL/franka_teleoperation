@@ -1,45 +1,33 @@
 # Container workflow
 
-The image preinstalls ROS 2 Humble desktop tools, RViz, PlotJuggler, and the legacy Panda build
-dependencies. Its ROS base image is pinned by digest. The only rosdep key intentionally skipped below is the legacy repository's
-unavailable lint-only `ament_cmake_clang_format` key.
+Build and enter the Panda or dual FR3 container using the commands in the
+[main README](../README.md#1-build-the-ros-workspace). Both images build the ROS
+workspace during the Docker build. Panda links against its patched legacy
+libfranka and FR3 links against its own patched version. Rebuild the selected
+image after source changes.
 
-From the workspace root, build and enter the development container:
+Inside either container, source `/opt/teleop/install/setup.bash`. Both containers
+mount the host repository at `/ws`, so `runtime_config` can point directly to
+a YAML under `/ws/src/teleop_bringup/config`. ROS package lookups use installed
+`share/<package>` directories under `/opt/teleop/install`. Compose mounts the
+host parameter directories there as well, so edits to files resolved through
+`package://` take effect when the launch restarts.
 
-    docker compose -f docker/compose.yaml build
-    docker compose -f docker/compose.yaml run --rm --name franka-teleop panda-ros2
+For a separate manual Panda development build with tests enabled, use the
+[development workflow](../docs/DEVELOPMENT.md). That build writes to the
+host-mounted `/ws/build` and `/ws/install`.
 
-Inside the container at `/ws`, import pinned dependencies and build the active
-teleoperation pipeline:
-
-    cd /ws
-    source /opt/ros/humble/setup.bash
-    bash scripts/fetch_teleop_dependencies.sh
-    apt-get update
-    rosdep update
-    rosdep install --from-paths src --ignore-src --rosdistro humble -y --skip-keys ament_cmake_clang_format
-    colcon build --base-paths src --symlink-install --packages-up-to teleop_bringup --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF
-    source install/setup.bash
-
-Run `apt-get update` in each fresh container before installing dependencies.
-The image removes APT package indexes to reduce its size; `rosdep update`
-refreshes ROS dependency mappings and does not restore those indexes. An
-`Unable to locate package ros-humble-warehouse-ros-sqlite` error during rosdep
-installation should first be resolved by successfully running `apt-get update`
-and retrying the same command. Keep this MoveIt runtime dependency enabled.
+For extra packages in a running development container, run `apt-get update`
+before installing them. The image removes APT package indexes to reduce
+its size, and `rosdep update` refreshes only ROS dependency mappings.
 
 ROS builds use `--base-paths src` to restrict discovery to ROS sources.
 `android/COLCON_IGNORE` also excludes the Android project from default colcon
-discovery; build the APK with the separate Gradle/NDK container below.
+discovery. Build the APK with the separate Gradle/NDK container below.
 
-Colcon orders the active packages' libfranka dependency automatically. The
-standard overlay is `/ws/install/setup.bash`.
-
-There is no workspace patch to apply. Use this container for development and fake hardware. For first physical-robot
-bring-up, boot the host into its PREEMPT_RT kernel. Docker shares the host kernel and
-does not create realtime capability. This compose configuration grants `SYS_NICE`,
-realtime priority, and memory locking, but they are only effective after the host RT
-kernel and user limits are configured. Do not use Docker Desktop for FCI.
+Docker shares the host kernel. Physical FCI control uses the host's PREEMPT_RT
+kernel and the Compose real-time and memory-lock settings. Use a native Linux
+Docker host for FCI.
 
 ## Quest Android build and ADB
 

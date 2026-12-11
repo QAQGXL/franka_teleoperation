@@ -43,4 +43,4 @@ recording:
   mode: menu  # Choices: menu, continuous.
   include_default_topics: true
   topics: []
-  output_root: /ws/log/quest_bags
+  output_root: /ws/telop_data/single_panda/

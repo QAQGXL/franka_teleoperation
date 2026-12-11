@@ -5,9 +5,12 @@ Use the existing Ubuntu 22.04 / ROS 2 Humble container described in the
 `build/` and `install/`. Docker shares the host kernel, so the deployment host
 must supply PREEMPT_RT for physical FCI control.
 
-## Build the maintained pipeline
+## Build a separate Panda development workspace
 
-In the ROS container, start with a shell sourced from Humble:
+The normal Compose image already includes the runtime at `/opt/teleop/install`.
+For a manual build with tests, start in the Panda container with only the
+Humble underlay sourced, for example by running `bash --noprofile --norc`
+as the Compose command.
 
 ```bash
 cd /ws

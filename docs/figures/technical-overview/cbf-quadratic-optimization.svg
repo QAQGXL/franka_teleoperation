@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="740" viewBox="0 0 1000 740" role="img" aria-labelledby="title">
+<title id="title">Quadratic torque optimization</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#405b70"/></marker></defs>
+<style>text{font:17px Arial,sans-serif;fill:#17314a;text-anchor:middle}.title{font-size:25px;font-weight:bold}.label{font-weight:bold}.small{font-size:15px}.flow{fill:none;stroke:#405b70;stroke-width:2;marker-end:url(#arrow)}.branch{fill:none;stroke:#405b70;stroke-width:2}</style>
+<rect width="1000" height="740" fill="white"/>
+<text x="500" y="36" class="title">Quadratic torque optimization</text>
+<rect x="280" y="62" width="440" height="64" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="89.0" class="label">Robot state and nominal torque</text>
+<text x="500.0" y="111.0" class="small">q̈ = M⁻¹(u − c)</text>
+<path class="flow" d="M500 126V154"/>
+<rect x="50" y="154" width="900" height="276" rx="12" fill="#f5f9fc" stroke="#adc1d0"/>
+<text x="500" y="183" class="label">Constraint examples</text>
+<rect x="68" y="197" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="281.0" y="214.0" class="label">Joint position</text>
+<text x="281.0" y="236.0" class="small">h = qⱼ,max − m − qⱼ</text>
+<rect x="506" y="197" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="719.0" y="214.0" class="label">Joint velocity</text>
+<text x="719.0" y="236.0" class="small">h = vⱼ,max − m − q̇ⱼ</text>
+<rect x="68" y="247" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="281.0" y="264.0" class="label">Joint acceleration</text>
+<text x="281.0" y="286.0" class="small">q̈ⱼ ≤ aⱼ,max</text>
+<rect x="506" y="247" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="719.0" y="264.0" class="label">Table plane</text>
+<text x="719.0" y="286.0" class="small">h = nᵀp − zₜ − r − δ</text>
+<rect x="68" y="297" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="281.0" y="314.0" class="label">Self-collision</text>
+<text x="281.0" y="336.0" class="small">h = d_self² − (r₁ + r₂ + δ)²</text>
+<rect x="506" y="297" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="719.0" y="314.0" class="label">Inter-arm collision</text>
+<text x="719.0" y="336.0" class="small">h = d_peer² − (r₁ + r₂ + δ)²</text>
+<rect x="68" y="347" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="281.0" y="364.0" class="label">Peer point motion</text>
+<text x="281.0" y="386.0" class="small">p̈ₓ ≤ aₚ,max / √3</text>
+<rect x="506" y="347" width="426" height="44" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="719.0" y="364.0" class="label">Singularity</text>
+<text x="719.0" y="386.0" class="small">h = 1 / tr[(JₙJₙᵀ)⁻¹] − σₘᵢₙ²</text>
+<text x="500" y="417" class="small">δ: clearance   ·   d: centerline distance</text>
+<path class="flow" d="M500 430V455"/>
+<rect x="110" y="455" width="780" height="78" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="478.0" class="label">Substitute q̈ = M⁻¹(u − c) into the constraint derivatives</text>
+<text x="500.0" y="500.0" class="small">First order: ḣ + αh ≥ 0     ·     Second order: ḧ + (α₁ + α₂)ḣ + α₁α₂h ≥ 0</text>
+<text x="500.0" y="522.0" class="small">Each enabled constraint produces a torque inequality gᵢᵀu ≤ bᵢ.</text>
+<path class="flow" d="M500 533V558"/>
+<rect x="110" y="558" width="780" height="68" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="587.0" class="label">u* = arg minᵤ  ½(u − uₙ)ᵀW(u − uₙ)</text>
+<text x="500.0" y="609.0" class="small">Subject to every torque inequality and the actuator limits ℓ ≤ u ≤ v</text>
+<path class="flow" d="M500 626V651"/>
+<rect x="110" y="651" width="780" height="68" rx="12" fill="#e1f1e8" stroke="#adc1d0"/>
+<text x="500.0" y="680.0" class="label">Filtered torque = verified u*</text>
+<text x="500.0" y="702.0" class="small">Keep uₙ if it already satisfies the limits. Otherwise choose the closest feasible torque under W.</text>
+</svg>

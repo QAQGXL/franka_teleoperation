@@ -26,6 +26,65 @@ TEST(Constraints, RecordedFingerClearanceUsesPhysicalTablePlaneWithoutAddedFinge
   cbf::ConstraintBuilder duplicated(c);
   EXPECT_EQ(duplicated.build(m.view(), .001, 1).status, cbf::Status::invalid_domain);
 }
+TEST(Constraints, TablePlaneUsesWorldNormalAfterBaseRotation) {
+  cbf::Configuration c;
+  c.table.enabled = true;
+  c.table_normal = -Eigen::Vector3d::UnitY();
+  c.world_from_base.linear() =
+      Eigen::AngleAxisd(std::acos(-1.), Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  c.world_from_base.translation().x() = .47;
+  c.table.height = -.5;
+  c.table.clearance = .01;
+  const Eigen::Vector3d endpoint(0, .02, .10);
+  c.capsules.push_back({7, endpoint, endpoint, .02});
+
+  cbf_test::Model m;
+  cbf_test::refresh(m);
+  cbf::ConstraintBuilder builder(c);
+  const cbf::TorqueBounds bounds{cbf::Vec7::Constant(-100), cbf::Vec7::Constant(100)};
+  const auto& rows = builder.build(m.view(), .001, 1, &bounds);
+  ASSERT_EQ(rows.status, cbf::Status::solved_hard);
+  ASSERT_EQ(rows.count, 2);
+  const auto point = c.world_from_base * (m.poses[7] * endpoint);
+  EXPECT_NEAR(rows.rows[0].h, .47 - point.y(), 1e-12);
+}
+TEST(Constraints, PlatformPlaneLimitsMovingVolumesOnlyOverItsFootprint) {
+  cbf::Configuration c;
+  c.uses_body_volumes = true;
+  c.platform.enabled = true;
+  c.platform.clearance = .001;
+  cbf::BodySphere volume;
+  volume.frame = 7;
+  volume.group = 2;
+  volume.offset = Eigen::Vector3d::Zero();
+  volume.radius = .02;
+  c.body_spheres.push_back(volume);
+  cbf_test::Model m;
+  cbf_test::refresh(m);
+  const Eigen::Vector3d position = c.world_from_base * (m.poses[7] * volume.offset);
+  c.platform.x_min = position.x() - .1;
+  c.platform.x_max = position.x() + .1;
+  c.platform.y_min = position.y() - .1;
+  c.platform.y_max = position.y() + .1;
+  c.platform.height = position.z() - volume.radius - c.platform.clearance - .01;
+  const cbf::TorqueBounds bounds{cbf::Vec7::Constant(-.1), cbf::Vec7::Constant(.1)};
+  cbf::ConstraintBuilder builder(c);
+  const auto& safe = builder.build(m.view(), .001, 1, &bounds);
+  ASSERT_EQ(safe.status, cbf::Status::solved_hard);
+  ASSERT_EQ(safe.count, 1);
+  EXPECT_EQ(safe.rows[0].family, cbf::Family::platform);
+  EXPECT_NEAR(safe.rows[0].h, .01, 1e-12);
+  c.platform.height += .02;
+  cbf::ConstraintBuilder crossed_builder(c);
+  const auto& crossed = crossed_builder.build(m.view(), .001, 1, &bounds);
+  EXPECT_EQ(crossed.status, cbf::Status::solved_hard);
+  EXPECT_GT(crossed.outside_domain_rows, 0);
+  c.platform.height -= .02;
+  c.platform.x_min = position.x() + .1;
+  c.platform.x_max = position.x() + .2;
+  cbf::ConstraintBuilder outside_builder(c);
+  EXPECT_EQ(outside_builder.build(m.view(), .001, 1, &bounds).count, 0);
+}
 TEST(Constraints, JointPositionVelocityAndAccelerationSignsAndDomains) {
   cbf::Configuration c;
   c.position.enabled = c.velocity.enabled = c.acceleration.enabled = true;

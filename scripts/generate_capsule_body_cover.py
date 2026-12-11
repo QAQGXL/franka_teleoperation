@@ -110,16 +110,54 @@ def hand_capsules():
     return result
 
 
+def native_finger_capsules():
+    urdf = ET.parse(MODEL / "panda_oscbf.urdf")
+    hand_rotation, hand_offset = origin(urdf.find("joint[@name='panda_hand_joint']"))
+    mesh = np.asarray(mesh_vertices("finger"))
+    result = []
+    for side, index in (("left", 1), ("right", 2)):
+        joint = urdf.find(f"joint[@name='panda_finger_joint{index}']")
+        visual = urdf.find(f"link[@name='panda_{side}finger']/visual")
+        finger_rotation, finger_offset = origin(joint)
+        visual_rotation, visual_offset = origin(visual)
+        points = finger_rotation.apply(visual_rotation.apply(mesh) + visual_offset) + finger_offset
+        axis = finger_rotation.apply(np.fromstring(joint.find("axis").get("xyz"), sep=" "))
+
+        # Fit along the finger's length at zero opening. A convex capsule
+        # enclosing the mesh vertices also encloses its triangle interiors.
+        center = (points.min(axis=0) + points.max(axis=0)) / 2
+        transverse = np.linalg.norm(points[:, :2] - center[:2], axis=1)
+        radius = transverse.max()
+        reach = np.sqrt(np.maximum(0., radius**2 - transverse**2))
+        a, b = center.copy(), center.copy()
+        a[2] = np.min(points[:, 2] + reach)
+        b[2] = max(np.max(points[:, 2] - reach), a[2])
+        tip = hand_rotation.apply(b) + hand_offset
+        # Flange +Z points toward world -Z in the home posture.
+        tip[2] -= .005
+        result.append(dict(frame=7, group=9, offset=(hand_rotation.apply(a) + hand_offset).tolist(),
+                           end=tip.tolist(),
+                           radius_m=float(radius), opening_axis=hand_rotation.apply(axis).tolist()))
+    return result
+
+
 def main():
     single = CONFIG / "single_panda/geometry_panda_umi.yaml"
     arm = [volume for volume in yaml.safe_load(single.read_text())["body_volumes"]
            if volume["group"] < 9]
-    cover = arm + hand_capsules() + finger_capsules()
-    for path in (single, CONFIG / "dual_panda/geometry.left.yaml",
-                 CONFIG / "dual_panda/geometry.right.yaml"):
+    hand = hand_capsules()
+    umi_cover = arm + hand + finger_capsules()
+    native_cover = arm + hand[:1] + native_finger_capsules()
+    for path, cover in ((single, umi_cover),
+                        (CONFIG / "dual_panda/geometry.left.yaml", umi_cover),
+                        (CONFIG / "dual_panda/geometry.right.yaml", native_cover)):
         lines = path.read_text().splitlines(keepends=True)
         document = yaml.safe_load("".join(lines))
         document["body_volumes"] = cover
+        groups = {volume["group"] for volume in cover}
+        document["self_exclusions"] = [
+            pair for pair in document["self_exclusions"] if groups.issuperset(pair)
+        ]
         path.write_text(lines[0] + yaml.safe_dump(document, sort_keys=False))
         print(f"{path.name}: {len(cover)} collision volumes")
 

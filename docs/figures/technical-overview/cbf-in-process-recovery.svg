@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="690" viewBox="0 0 1000 690" role="img" aria-labelledby="title">
+<title id="title">In-process recovery after a filter failure</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#405b70"/></marker></defs>
+<style>text{font:17px Arial,sans-serif;fill:#17314a;text-anchor:middle}.title{font-size:25px;font-weight:bold}.label{font-weight:bold}.small{font-size:15px}.flow{fill:none;stroke:#405b70;stroke-width:2;marker-end:url(#arrow)}.branch{fill:none;stroke:#405b70;stroke-width:2}</style>
+<rect width="1000" height="690" fill="white"/>
+<text x="500" y="36" class="title">In-process recovery after a filter failure</text>
+<rect x="340" y="61" width="320" height="43" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="88.5" class="label">Filter fails</text>
+<path class="flow" d="M500 104V136"/>
+<path class="flow" d="M660 82H705"/>
+<rect x="705" y="61" width="254" height="43" rx="12" fill="#f9e4e6" stroke="#adc1d0"/>
+<text x="832.0" y="88.5" class="label">Invalid model → terminate</text>
+<rect x="230" y="136" width="540" height="60" rx="12" fill="#fff4df" stroke="#adc1d0"/>
+<text x="500.0" y="161.0" class="label">Latch protective stop</text>
+<text x="500.0" y="183.0" class="small">Both arm owners share the stop in dual mode</text>
+<path class="flow" d="M500 196V223"/>
+<rect x="230" y="223" width="540" height="66" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="251.0" class="label">Brake with bounded torque</text>
+<text x="500.0" y="273.0" class="small">u = clip_box(c + Ma),   a = clip(−20q̇, −2, 2)</text>
+<path class="flow" d="M500 289V317"/>
+<rect x="230" y="317" width="540" height="66" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="345.0" class="label">Capture posture and hold below 0.02 rad/s</text>
+<text x="500.0" y="367.0" class="small">a = clip(25(qₕ − q) − 10q̇, −2, 2)</text>
+<path class="flow" d="M500 383V411"/>
+<rect x="230" y="411" width="540" height="62" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="437.0" class="label">Fresh trigger release after the fault</text>
+<text x="500.0" y="459.0" class="small">Arm settled and recovery enabled</text>
+<path class="flow" d="M500 473V501"/>
+<rect x="230" y="501" width="540" height="75" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="522.5" class="label">Verify hold on fresh constraints</text>
+<text x="500.0" y="544.5" class="small">100 consecutive cycles within deadline, with zero widened rows</text>
+<text x="500.0" y="566.5" class="small">Dual mode: fresh verified hold from the peer</text>
+<path class="flow" d="M770 539H835V350H770"/>
+<text x="891" y="536" class="small">Failed check</text>
+<text x="891" y="558" class="small">Reset count</text>
+<path class="flow" d="M500 576V608"/>
+<rect x="230" y="608" width="540" height="62" rx="12" fill="#e1f1e8" stroke="#adc1d0"/>
+<text x="500.0" y="634.0" class="label">Clear latch and remain in position hold</text>
+<text x="500.0" y="656.0" class="small">Fresh release, then press to resume tracking</text>
+</svg>

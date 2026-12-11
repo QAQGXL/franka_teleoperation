@@ -65,7 +65,7 @@ constraints:
     limits_rad_s2: [15.0, 7.5, 10.0, 12.5, 15.0, 20.0, 20.0]
   table:
     enabled: true
-    height_m: 0.136
+    height_m: 0.130
     clearance_m: 0.0005
     alpha1: 10.0
     alpha2: 10.0

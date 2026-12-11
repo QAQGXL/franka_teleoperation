@@ -14,6 +14,12 @@ services:
     working_dir: /ws
     volumes:
       - ..:/ws:rw
+      - ../src/cbf_safety_filter/config:/opt/teleop/install/cbf_safety_filter/share/cbf_safety_filter/config:ro
+      - ../src/quest_teleop/config:/opt/teleop/install/quest_teleop/share/quest_teleop/config:ro
+      - ../src/recording/config:/opt/teleop/install/recording/share/recording/config:ro
+      - ../src/teleop_bringup/config:/opt/teleop/install/teleop_bringup/share/teleop_bringup/config:ro
+      - ../src/teleop_controllers/config:/opt/teleop/install/teleop_controllers/share/teleop_controllers/config:ro
+      - ../src/teleop_gripper/config:/opt/teleop/install/teleop_gripper/share/teleop_gripper/config:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
     environment:
       - DISPLAY=${DISPLAY}

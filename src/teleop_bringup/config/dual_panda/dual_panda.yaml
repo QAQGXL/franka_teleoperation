@@ -37,6 +37,10 @@ controller:
   torque_limit_scale: 0.35
   torque_rate_limit_scale: 0.35
   home_joint_position: [0.0, -0.7854, 0.0, -2.3562, 0.0, 1.5708, 0.7854]
+arm_settings:
+  panda_right:
+    controller:
+      dynamics_model_file: package://teleop_controllers/config/panda_oscbf.urdf
 hand:
   config_file: package://teleop_gripper/config/dual_panda/gripper.yaml
   cable_diameter_m: 0.01
@@ -50,5 +54,10 @@ recording:
   config_file: package://recording/config/dual_panda/recording.yaml
   mode: menu  # Choices: menu, continuous.
   include_default_topics: true
-  topics: []
-  output_root: /ws/log/quest_bags
+  topics:
+    - /cameras/d435i/color/image_raw
+    - /cameras/d435i/color/camera_info
+    - /cameras/d435i/depth/image_rect_raw
+    - /cameras/d435i/depth/camera_info
+    - /cameras/scene/image_raw
+  output_root: /ws/teleop_data/dual_panda/

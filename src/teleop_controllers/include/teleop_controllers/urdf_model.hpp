@@ -13,7 +13,9 @@ struct UrdfModelOutput {
 // pinned OSCBF, retaining inertia on fixed bodies even when their mass is zero.
 class UrdfPandaModel {
  public:
-  explicit UrdfPandaModel(const std::string& filename);
+  explicit UrdfPandaModel(const std::string& filename,
+                          Eigen::Vector3d gravity = Eigen::Vector3d(0, 0, -9.81));
+  const std::string& joint_prefix() const noexcept { return prefix_; }
   bool evaluate(const Vector7d& q, const Vector7d& dq, const Eigen::Affine3d& flange_to_ee,
                 UrdfModelOutput& output) const noexcept;
   const std::string& filename() const noexcept { return filename_; }
@@ -33,6 +35,7 @@ class UrdfPandaModel {
   std::array<Body, kMaxBodies> bodies_;
   std::array<int, 7> joint_bodies_{};
   int count_{0}, flange_{-1};
-  std::string filename_, fingerprint_;
+  std::string filename_, fingerprint_, prefix_;
+  Eigen::Vector3d gravity_;
 };
 }  // namespace teleop_controllers

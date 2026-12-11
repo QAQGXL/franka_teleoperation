@@ -13,10 +13,14 @@ and the [interactive geometry viewer](../../../../docs/figures/collision_model/v
 | Left | 192.168.3.101 | [0, 0, 0] m | Identity |
 | Right | 192.168.3.109 | [0, -0.750, 0] m | Identity |
 
-Both arms retain their metal fingers plus the confirmed 5 g UMI attachments.
-Each arm has 15 collision volumes, including a Hand housing capsule and four
-volumes that follow finger opening. The table checks the same cover except the
-base and Link 1. Physical table height is 0.127 m, with 0.5 mm clearance. Inter-arm clearance is 10 mm,
+The left Panda has two 5 g UMI attachments and 15 collision volumes. The
+right Panda uses the stock Franka fingers and 13 collision volumes, including
+one mesh-fitted capsule per finger with a 5 mm trim at the tip. Both arms use a
+Hand housing capsule.
+Each moving volume sweeps along its finger opening axis across the width
+uncertainty interval. Invalid or stale feedback uses the full opening range
+with the same fitted length and radius. The table checks the same cover except
+the base and Link 1. Physical table height is 0.127 m, with 0.5 mm clearance. Inter-arm clearance is 10 mm,
 reference activation is 15 mm, and peer age/skew limits are 10000 us.
 Joint position, velocity and acceleration constraints are enabled and hard.
 The joint acceleration limits are [15, 7.5, 10, 12.5, 15, 20, 20] rad/s².

@@ -29,6 +29,10 @@ target_include_directories(controller_manager PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(controller_manager PUBLIC Eigen3::Eigen tinyxml2::tinyxml2)
+option(TELEOP_BUILD_FR3 "Build the arm runtime for the FR3 SDK" OFF)
+if(TELEOP_BUILD_FR3)
+  target_compile_definitions(controller_manager PUBLIC TELEOP_BUILD_FR3)
+endif()
 add_library(cbf_diagnostics STATIC src/cbf_diagnostics.cpp)
 target_include_directories(cbf_diagnostics PRIVATE include)
 target_link_libraries(cbf_diagnostics PUBLIC cbf_safety_filter::cbf_safety_filter Eigen3::Eigen)

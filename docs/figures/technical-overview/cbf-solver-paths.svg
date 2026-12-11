@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="653" viewBox="0 0 1000 653" role="img" aria-labelledby="title">
+<title id="title">Native QP and projection</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#405b70"/></marker></defs>
+<style>text{font:17px Arial,sans-serif;fill:#17314a;text-anchor:middle}.title{font-size:25px;font-weight:bold}.label{font-weight:bold}.small{font-size:15px}.flow{fill:none;stroke:#405b70;stroke-width:2;marker-end:url(#arrow)}.branch{fill:none;stroke:#405b70;stroke-width:2}</style>
+<rect width="1000" height="653" fill="white"/>
+<text x="500" y="36" class="title">Native QP and projection</text>
+<rect x="259" y="62" width="482" height="70" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="92.0" class="label">Requested and recovery bounds</text>
+<text x="500.0" y="114.0" class="small">bᵢ,rec = max(bᵢ,req, gᵢᵀuᵦ)   ·   uᵦ: bounded braking torque</text>
+<path class="flow" d="M500 132V155H255V184"/>
+<path class="flow" d="M500 155H745V184"/>
+<rect x="45" y="184" width="420" height="290" rx="12" fill="#f5f9fc" stroke="#adc1d0"/>
+<rect x="535" y="184" width="420" height="290" rx="12" fill="#f5f9fc" stroke="#adc1d0"/>
+<text x="255" y="215" class="label">Native QP</text>
+<text x="745" y="215" class="label">Projection</text>
+<rect x="65" y="235" width="380" height="78" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="255.0" y="269.0" class="label">Requested bounds</text>
+<text x="255.0" y="291.0" class="small">Analytic shortcut if enabled, otherwise solve QP</text>
+<rect x="555" y="235" width="380" height="78" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="745.0" y="258.0" class="label">Project requested rows</text>
+<text x="745.0" y="280.0" class="small">u ← clip_box(u − W⁻¹gᵢ vᵢ / (gᵢᵀW⁻¹gᵢ)))</text>
+<text x="745.0" y="302.0" class="small">vᵢ = gᵢᵀu − bᵢ &gt; 0</text>
+<path class="flow" d="M100 313V366"/>
+<text x="255" y="344" class="small">Explicit infeasibility → retry</text>
+<path class="flow" d="M590 313V366"/>
+<text x="745" y="344" class="small">Requested rows still fail</text>
+<rect x="65" y="366" width="380" height="72" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="255.0" y="408.0" class="label">Retry QP on recovery bounds</text>
+<rect x="555" y="366" width="380" height="72" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="745.0" y="397.0" class="label">Project recovery rows</text>
+<text x="745.0" y="419.0" class="small">Trim toward braking anchor if needed</text>
+<path class="flow" d="M465 451H535"/>
+<text x="255" y="460" class="small">Valid model, no accepted QP → projection</text>
+<path class="branch" d="M255 474V503H500"/>
+<path class="flow" d="M745 474V503H500V522"/>
+<rect x="235" y="522" width="530" height="61" rx="12" fill="#eaf3f9" stroke="#adc1d0"/>
+<text x="500.0" y="547.5" class="label">Verify any accepted candidate and deadline</text>
+<text x="500.0" y="569.5" class="small">gᵢᵀu − bᵢ ≤ ε   ·   ℓ ≤ u ≤ v</text>
+<path class="flow" d="M500 583V599H255V610"/>
+<path class="flow" d="M500 599H745V610"/>
+<rect x="95" y="610" width="320" height="31" rx="12" fill="#e1f1e8" stroke="#adc1d0"/>
+<text x="255.0" y="631.5" class="label">Pass → verified torque</text>
+<rect x="585" y="610" width="320" height="31" rx="12" fill="#fff4df" stroke="#adc1d0"/>
+<text x="745.0" y="631.5" class="label">Fail → arm owner</text>
+</svg>

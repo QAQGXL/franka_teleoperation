@@ -8,6 +8,7 @@ namespace cbf_safety_filter {
 struct FamilyConfig {
   bool enabled{false};
   double margin{.1}, alpha1{5}, alpha2{5}, height{0}, clearance{.05};
+  double x_min{-1e100}, x_max{1e100}, y_min{-1e100}, y_max{1e100};
 };
 struct PointDefinition {
   int frame{7};
@@ -30,7 +31,9 @@ struct BodySphere : PointDefinition {
   int group{0};  // Source rigid link, including fixed base (-1 frame).
   Eigen::Vector3d span{Eigen::Vector3d::Zero()};
   Eigen::Vector3d opening_axis{Eigen::Vector3d::Zero()};  // Unit axis for the sliding finger.
-  bool used_for_capsule_table() const noexcept { return group >= 2; }
+  bool used_for_capsule_table(bool include_link1 = false) const noexcept {
+    return group >= (include_link1 ? 1 : 2);
+  }
 };
 struct SelfExclusion {
   int first{0}, second{0};
@@ -51,8 +54,10 @@ struct Configuration {
   int osqp_iterations{100}, qpoases_recalculations{100}, piqp_iterations{50};
   double osqp_abs{1e-5}, osqp_rel{1e-5}, qpoases_tolerance{1e-6}, piqp_abs{1e-6}, piqp_rel{1e-6};
   double hard_tolerance{1e-6};
-  FamilyConfig position, velocity, acceleration, table, obstacles;
+  FamilyConfig position, velocity, acceleration, table, platform, obstacles;
   FamilyConfig self_collision, inter_arm, singularity;
+  bool table_include_link1{false};
+  Eigen::Vector3d table_normal{Eigen::Vector3d::UnitZ()};
   double singularity_length{0.3}, singularity_minimum{0.025};
   double boundary_activation{0.03};
   // Zero inherits the common band; an explicit value affects inter-arm only.

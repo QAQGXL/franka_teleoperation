@@ -1,41 +1,51 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panda UMI model — kinematics and collision geometry</title>
+<title>Panda and FR3 — collision geometry</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:#172940;font:15px system-ui,sans-serif}
 header{padding:20px 25px 12px;background:white;border-bottom:1px solid #dbe2ec}h1{font-size:23px;margin:0 0 7px}p{margin:0;color:#526477;line-height:1.5}
 .layout{display:grid;grid-template-columns:290px 1fr;height:calc(100vh - 101px);min-height:520px}aside{padding:20px;background:white;border-right:1px solid #dbe2ec;overflow:auto}
 label{display:block;margin-bottom:14px}select,button{font:inherit;border:1px solid #cbd5e1;background:white;border-radius:7px;padding:8px;width:100%;color:inherit}select{margin-top:7px;font-size:13px}
 input[type=range]{width:100%;margin-top:9px}input[type=checkbox]{accent-color:#245c9c}.checks label{margin:11px 0}.buttons{display:flex;gap:8px;margin:18px 0}.key{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px}
-.note{font-size:12px;margin:15px 0;line-height:1.5;color:#607184}.viewport{position:relative;min-width:0}canvas{width:100%;height:100%;display:block;touch-action:none}#geometrySource{overflow-wrap:anywhere}#status{position:absolute;left:20px;bottom:15px;padding:9px 13px;background:#ffffffed;border-radius:8px;font-size:12px;pointer-events:none}.help{position:absolute;right:18px;top:15px;background:#ffffffdf;padding:7px 11px;border-radius:7px;font-size:12px}
+.note{font-size:12px;margin:15px 0;line-height:1.5;color:#607184}.viewport{position:relative;min-width:0}canvas{width:100%;height:100%;display:block;touch-action:none}#frameOverlay{position:absolute;inset:0;pointer-events:none}#geometrySource{overflow-wrap:anywhere}#status{position:absolute;left:20px;bottom:15px;padding:9px 13px;background:#ffffffed;border-radius:8px;font-size:12px;pointer-events:none}.help{position:absolute;right:18px;top:15px;background:#ffffffdf;padding:7px 11px;border-radius:7px;font-size:12px}
+.model-tabs{display:flex;gap:8px;margin-bottom:18px}.model-tabs button[aria-pressed=true]{background:#245c9c;color:white;border-color:#245c9c}[hidden]{display:none!important}
 @media(max-width:780px){.layout{grid-template-columns:220px 1fr}aside{padding:12px}header{padding:14px}h1{font-size:19px}}
 </style></head><body>
-<header><h1>Panda with UMI fingers</h1><p>Rotate and inspect the actual model transforms and collision covers. This is a saved model view, with no robot connection.</p></header>
+<header><h1 id="modelTitle">Dual Panda · Left UMI / Right stock Hand</h1><p>Rotate and inspect the actual model transforms and collision covers. This is a saved model view, with no robot connection.</p></header>
 <div class="layout"><aside>
-<label>Dual-arm geometry<select id="arm"><option value="left">Left arm</option><option value="right">Right arm</option></select></label>
-<label>Arm posture<select id="pose"></select></label>
+<div class="model-tabs" role="group" aria-label="Robot model">
+<button type="button" data-model="panda" aria-pressed="true">Dual Panda</button>
+<button type="button" data-model="fr3" aria-pressed="false">FR3 v2</button>
+</div>
+<label>Arm postures<select id="pose"></select></label>
 <label>Display opening: <strong id="widthLabel">40 mm</strong><input id="width" type="range" min="0" max="80" value="40" step="1"></label>
 <div class="checks">
-<label><input id="mesh" type="checkbox" checked> <span class="key" style="background:#a3adbd"></span>Detailed Panda / Hand meshes</label>
-<label><input id="umi" type="checkbox" checked> <span class="key" style="background:#ff8f17"></span>Supplied UMI finger STL</label>
+<label><input id="mesh" type="checkbox" checked> <span class="key" style="background:#a3adbd"></span><span id="meshLabel">Detailed Panda / Hand meshes</span></label>
+<label data-panda><input id="umi" type="checkbox" checked> <span class="key" style="background:#ff8f17"></span>Left Panda UMI finger STL</label>
 <label><input id="tableCover" type="checkbox"> <span class="key" style="background:#009cd1"></span><span id="tableCount">Table collision cover</span></label>
 <label><input id="bodyCover" type="checkbox" checked> <span class="key" style="background:#14a161"></span><span id="bodyCount">Body collision cover</span></label>
 <label>Inspect body volume<select id="bodyVolume"><option value="">All volumes</option></select></label>
-<label><input id="box" type="checkbox" checked> <span class="key" style="border:1px dashed #ca2d6c"></span>UMI swept box</label>
-<label><input id="frames" type="checkbox" checked>Joint / EE frames</label>
+<label><input id="frames" type="checkbox" checked>Robot base frames</label>
+<label><input id="questFrame" type="checkbox" checked>Quest controller frame</label>
+<label><input id="questPanel" type="checkbox" checked>Quest headset display</label>
+<label><input id="operator" type="checkbox" checked>Operator silhouette</label>
+<p class="note" id="questDirection"></p>
 <label><input id="plane" type="checkbox" checked><span id="planeLabel">Table plane and clearance</span></label>
 </div>
-<div class="buttons"><button id="homeView">Full arm</button><button id="handView">Hand detail</button></div>
-<p class="note">Magenta marks the UMI fingertip capsules. Blue shows the volumes checked against the table, and green shows the body collision coverage.</p>
-<p class="note">The opening slider changes this illustration only. Runtime dynamics use a fixed 0 mm reference; the rigid printed meshes overlap at that mathematical reference. Physical closure depends on their shape and deformation.</p>
-<p class="note">Panda surfaces use Franka’s detailed visual meshes. The supplied UMI STL follows each stock finger. Toggle the collision layers to inspect their coverage.</p>
-<p class="note">Finger volumes follow the opening slider. Runtime adds padding for width age and travel.</p>
+<div class="buttons"><button id="homeView">Both arms</button><button id="handView">Hands</button></div>
+<p class="note" data-panda>Magenta marks the UMI fingertip capsules. Blue shows the volumes checked against the table, and green shows the body collision coverage.</p>
+<p class="note" data-panda>Recorded posture presets apply the same joint angles to both arms for comparison.</p>
+<p class="note" data-panda>The opening slider changes this illustration only. Runtime dynamics use a fixed 0 mm reference; the rigid printed meshes overlap at that mathematical reference. Physical closure depends on their shape and deformation.</p>
+<p class="note" data-panda>Panda surfaces use Franka’s detailed visual meshes. The UMI attachments follow the left Panda’s stock fingers. The right Panda has the stock Hand. Toggle the collision layers to inspect their coverage.</p>
+<p class="note" id="fr3Note" hidden>Gray shows the official arm and Hand collision meshes and stock finger boxes. Green shows the configured CBF capsules. Blue highlights the table checks.</p>
+<p class="note">Finger volumes follow the opening slider. With invalid or stale width feedback, the runtime sweeps each finger volume over its full travel along the opening axis, keeping its length and radius.</p>
 <p class="note" id="geometrySource"></p>
-</aside><div class="viewport"><canvas id="view"></canvas><div class="help">Drag: orbit · wheel: zoom</div><div id="status">Loading model…</div></div></div>
+</aside><div class="viewport"><canvas id="view"></canvas><canvas id="frameOverlay" aria-hidden="true"></canvas><div class="help">Drag: orbit · wheel: zoom</div><div id="status">Loading model…</div></div></div>
 <script id="model-data" type="application/json">__MODEL_DATA__</script>
 <script>
 "use strict";
-const data=JSON.parse(document.getElementById('model-data').textContent);
+const models=JSON.parse(document.getElementById('model-data').textContent);
+let data, modelName, meshes={};
 const canvas=document.getElementById('view'),gl=canvas.getContext('webgl',{antialias:true,alpha:false});
 if(!gl)throw new Error('WebGL is required for this local model viewer');
 const vsource=`attribute vec3 position;attribute vec3 normal;uniform mat4 model;uniform mat4 camera;uniform vec3 shift;varying vec3 n;void main(){gl_Position=camera*(model*vec4(position,1.0)+vec4(shift,0.0));n=mat3(model)*normal;}`;
@@ -83,45 +93,75 @@ function visualBuffer(mesh){
  }
  return uploadTriangles(packed);
 }
-const meshes=Object.fromEntries(Object.entries(data.meshes).map(([key,mesh])=>[key,visualBuffer(mesh)]));
-const options=document.getElementById('pose'),armSelect=document.getElementById('arm');
-const bodyVolume=document.getElementById('bodyVolume');
-let arm,primitives=[],plane,tableY;
-function selectArm(){
- arm=data.arms[armSelect.value];
- primitives.forEach(p=>gl.deleteBuffer(p.buff.b));
- if(plane)gl.deleteBuffer(plane.b);
- primitives=arm.primitives.map(p=>({...p,buff:buffer(p.vertices,p.faces)}));
- const selected=bodyVolume.value;
- bodyVolume.replaceChildren(new Option('All volumes',''), ...primitives
-  .map(p=>new Option(p.label,p.label)));
- if([...bodyVolume.options].some(o=>o.value===selected))bodyVolume.value=selected;
 
- document.getElementById('planeLabel').textContent=`Table plane · ${arm.clearance*1000} mm clearance`;
- document.getElementById('geometrySource').textContent=`${arm.geometry_source} · configured inter-arm clearance ${arm.inter_arm_clearance*1000} mm. Each arm is displayed separately.`;
- options.replaceChildren(...arm.poses.map((pose,i)=>new Option(pose.label,i)));
+const options=document.getElementById('pose');
+const bodyVolume=document.getElementById('bodyVolume');
+let arms=[],plane,planeCorners;
+const overlay=document.getElementById('frameOverlay'), labels=overlay.getContext('2d');
+const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+function selectModel(name){
+ modelName=name;
+ data=models[name];
+ Object.values(meshes).forEach(mesh=>gl.deleteBuffer(mesh.b));
+ meshes=Object.fromEntries(Object.entries(data.meshes).map(([key,mesh])=>[key,visualBuffer(mesh)]));
+ document.getElementById('modelTitle').textContent=name==='fr3'?'Franka Research 3 v2 with stock Hand':'Dual Panda · Left UMI / Right stock Hand';
+ document.getElementById('meshLabel').textContent=name==='fr3'?'Official FR3 / Hand collision geometry':'Detailed Panda / Hand meshes';
+ document.getElementById('fr3Note').hidden=name!=='fr3';
+ document.querySelectorAll('[data-panda]').forEach(element=>element.hidden=name!=='panda');
+ document.querySelectorAll('[data-model]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.model===name)));
+ selectScene();
+}
+function selectScene(){
+ for(const arm of arms)for(const primitive of arm.primitives)gl.deleteBuffer(primitive.buff.b);
+ if(plane)gl.deleteBuffer(plane.b);
+ arms=Object.entries(data.arms).map(([side,arm])=>({...arm,side,
+  primitives:arm.primitives.map((p,i)=>({...p,id:side+'-'+i,buff:buffer(p.vertices,p.faces)}))
+ }));
+ const first=arms[0], height=first.table_height;
+ bodyVolume.replaceChildren(new Option('All volumes',''), ...arms.flatMap(arm=>arm.primitives
+  .map(p=>new Option(arm.side+' · '+p.label,p.id))));
+ document.getElementById('planeLabel').textContent=`Table plane · ${first.clearance*1000} mm clearance`;
+ document.getElementById('geometrySource').textContent=`Both configured base transforms · inter-arm clearance ${first.inter_arm_clearance*1000} mm.`;
+ document.getElementById('questDirection').textContent='Quest forward and panel normal: world '+(modelName==='fr3'?'−Z':'−X')+'. Center the display while facing the robots, as shown by the operator.';
+ options.replaceChildren(...first.poses.map((pose,i)=>new Option(pose.label,i)));
  poseIndex=0;
- tableY=arm.base[1][3];
- plane=buffer([[.1,tableY-.5,arm.table_height],[.9,tableY-.5,arm.table_height],
-               [.9,tableY+.5,arm.table_height],[.1,tableY+.5,arm.table_height]],[[0,1,2],[0,2,3]]);
+ planeCorners=modelName==='fr3'
+   ? [[-.45,-height,-.55],[.95,-height,-.55],[.95,-height,.95],[-.45,-height,.95]]
+   : [[.1,-1.25,height],[.9,-1.25,height],[.9,.5,height],[.1,.5,height]];
+ plane=buffer(planeCorners,[[0,1,2],[0,2,3]]);
  fullView();
 }
 let poseIndex=0,azimuth=-1.0,elevation=.38,distance=1.7,target=[.30,0,.42],drag=null,drawCount=0;
-function camera(){const eye=target.map((v,i)=>v+distance*[Math.cos(elevation)*Math.cos(azimuth),Math.cos(elevation)*Math.sin(azimuth),Math.sin(elevation)][i]);const z=unit(sub(eye,target)),x=unit(cross([0,0,1],z)),y=cross(z,x);const view=[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];const f=1/Math.tan(.65/2),aspect=canvas.width/canvas.height,n=.005,far=20;return multiply([f/aspect,0,0,0,0,f,0,0,0,0,(far+n)/(n-far),-1,0,0,2*far*n/(n-far),0],view)}
+function camera(){const horizontal=Math.cos(elevation),a=horizontal*Math.cos(azimuth),b=horizontal*Math.sin(azimuth),c=Math.sin(elevation);
+ const offset=modelName==='fr3'?[a,-c,b]:[a,b,c];
+ const eye=target.map((v,i)=>v+distance*offset[i]);const z=unit(sub(eye,target)),x=unit(cross(arms[0].table_normal||[0,0,1],z)),y=cross(z,x);const view=[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];const f=1/Math.tan(.65/2),aspect=canvas.width/canvas.height,n=.005,far=20;return multiply([f/aspect,0,0,0,0,f,0,0,0,0,(far+n)/(n-far),-1,0,0,2*far*n/(n-far),0],view)}
 function draw(buff,matrix,color,shift=[0,0,0],mode=gl.TRIANGLES){gl.bindBuffer(gl.ARRAY_BUFFER,buff.b);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(norm,3,gl.FLOAT,false,24,12);gl.uniformMatrix4fv(loc.model,false,col(matrix));gl.uniform3fv(loc.shift,shift);gl.uniform4fv(loc.color,color);gl.drawArrays(mode,0,buff.count);drawCount++}
-function lines(points,color){const packed=[];for(const p of points)packed.push(...p,0,0,1);gl.bindBuffer(gl.ARRAY_BUFFER,lineBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(packed),gl.DYNAMIC_DRAW);draw({b:lineBuffer,count:points.length},[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],color,[0,0,0],gl.LINES)}
+function lines(points,color){const packed=[];for(const p of points)packed.push(...p,0,0,1);gl.bindBuffer(gl.ARRAY_BUFFER,lineBuffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(packed),gl.DYNAMIC_DRAW);draw({b:lineBuffer,count:points.length},identity,color,[0,0,0],gl.LINES)}
 const lineBuffer=gl.createBuffer();
 function checked(id){return document.getElementById(id).checked}
-function render(){const scale=window.devicePixelRatio||1,w=Math.round(canvas.clientWidth*scale),h=Math.round(canvas.clientHeight*scale);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}gl.viewport(0,0,w,h);gl.clearColor(.95,.97,.985,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.uniformMatrix4fv(loc.camera,false,camera());drawCount=0;
- const p=arm.poses[poseIndex],opening=+document.getElementById('width').value/1000;
- for(let i=0;i<data.drawables.length;i++){const d=data.drawables[i],umi=d.key==='umi';if(!(umi?checked('umi'):checked('mesh')))continue;const shift=[0,1,2].map(k=>d.side*opening/2*p.hand[k][1]);draw(meshes[d.key],p.matrices[i],[...d.colour,1],shift)}
+function render(){const scale=window.devicePixelRatio||1,w=Math.round(canvas.clientWidth*scale),h=Math.round(canvas.clientHeight*scale);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}gl.viewport(0,0,w,h);gl.clearColor(.95,.97,.985,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);const view=camera();gl.uniformMatrix4fv(loc.camera,false,view);drawCount=0;
+ if(overlay.width!==w||overlay.height!==h){overlay.width=w;overlay.height=h}
+ labels.setTransform(scale,0,0,scale,0,0);labels.clearRect(0,0,w/scale,h/scale);
+ const opening=+document.getElementById('width').value/1000;
+ for(const arm of arms){const p=arm.poses[poseIndex];
+  const drawables=arm.drawables??data.drawables;
+ for(let i=0;i<drawables.length;i++){const d=drawables[i],umi=d.key==='umi';if(!(umi?checked('umi'):checked('mesh')))continue;const shift=[0,1,2].map(k=>d.side*opening/2*p.hand[k][1]);draw(meshes[d.key],p.matrices[i],[...d.colour,1],shift)}
+ }
+ const first=arms[0];
  gl.depthMask(false);
- if(checked('plane')){draw(plane,[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],[.72,.65,.53,.26]);const z=arm.table_height+arm.clearance;lines([[.1,tableY-.5,z],[.9,tableY-.5,z],[.9,tableY-.5,z],[.9,tableY+.5,z],[.9,tableY+.5,z],[.1,tableY+.5,z],[.1,tableY+.5,z],[.1,tableY-.5,z]],[.70,.35,.20,.8])}
- const body=primitives;
+ if(checked('plane')){
+  draw(plane,identity,[.72,.65,.53,.26]);
+  const normal=first.table_normal||[0,0,1];
+  const edge=planeCorners.map(p=>p.map((v,i)=>v+normal[i]*first.clearance));
+  lines(edge.flatMap((p,i)=>[p,edge[(i+1)%edge.length]]),[.70,.35,.20,.8]);
+ }
+
+ const body=arms.flatMap(arm=>arm.primitives);
  const table=body.filter(p=>p.table);
  const showTable=checked('tableCover');
  document.getElementById('tableCount').textContent=`Table collision cover (${table.length})`;
  document.getElementById('bodyCount').textContent=`Body collision cover (${body.length})`;
+ for(const arm of arms){const p=arm.poses[poseIndex];
  const drawCover=(primitive, colour=primitive.colour)=>{
   const frame=primitive.frame===-1?arm.base:p.frames[primitive.frame];
   const shift=primitive.opening_axis
@@ -129,22 +169,93 @@ function render(){const scale=window.devicePixelRatio||1,w=Math.round(canvas.cli
       : [0,0,0];
   draw(primitive.buff,frame,[...colour,primitive.added?.24:.13],shift);
  };
- if(showTable)table.forEach(primitive=>drawCover(primitive,[0,.61,.82]));
- if(checked('bodyCover'))body.filter(p=>!bodyVolume.value || p.label===bodyVolume.value)
+ if(showTable)arm.primitives.filter(p=>p.table && (!bodyVolume.value || p.id===bodyVolume.value)).forEach(primitive=>drawCover(primitive,[0,.61,.82]));
+ if(checked('bodyCover'))arm.primitives.filter(p=>!bodyVolume.value || p.id===bodyVolume.value)
   .filter(p=>!showTable || !p.table)
   .forEach(primitive=>drawCover(primitive));
+ }
  gl.depthMask(true);
- if(checked('box')){const corners=[];for(const x of [0,1])for(const y of [0,1])for(const z of [0,1])corners.push([x,y,z].map((v,j)=>v?data.box_upper[j]:data.box_lower[j]));const edges=[];for(let i=0;i<8;i++)for(let j=i+1;j<8;j++)if((i^j)&&!((i^j)&((i^j)-1)))edges.push(point(p.hand,corners[i]),point(p.hand,corners[j]));lines(edges,[.78,.15,.40,1])}
- if(checked('frames')){const points=[arm.base.slice(0,3).map(r=>r[3]),...p.frames.map(f=>f.slice(0,3).map(r=>r[3]))],edges=[];for(let i=1;i<points.length;i++)edges.push(points[i-1],points[i]);lines(edges,[.10,.16,.25,1]);for(const frame of p.frames){for(let j=0;j<3;j++){const start=frame.slice(0,3).map(r=>r[3]),end=start.map((v,i)=>v+.035*frame[i][j]);lines([start,end],[[.84,.20,.20,1],[.13,.59,.32,1],[.16,.39,.80,1]][j])}}}
+ for(const arm of arms){const p=arm.poses[poseIndex];
+ if(checked('frames'))paintFrame(arm.base,.18,arm.side+' base',view);
+ }
+ const quest=questTransform();
+ if(checked('operator')){
+  draw(operatorBody,quest,[.20,.27,.39,.45]);
+  draw(operatorHead,quest,[.20,.27,.39,.48]);
+ }
+ if(checked('questPanel')){
+  draw(panel,quest,[.25,.68,.88,.42]);
+  const corners=[[-.15,.095,0],[.15,.095,0],[.15,.255,0],[-.15,.255,0]].map(p=>point(quest,p));
+  lines(corners.flatMap((p,i)=>[p,corners[(i+1)%4]]),[.08,.38,.54,1]);
+  paintLabel(point(quest,[0,.265,0]),'Headset display',view);
+ }
+ if(checked('questFrame'))paintFrame(quest,.18,'Quest LOCAL',view);
  document.getElementById('widthLabel').textContent=`${Math.round(opening*1000)} mm`;
- document.getElementById('status').textContent=`${p.label} · opening ${Math.round(opening*1000)} mm · table z=${arm.table_height.toFixed(3)} m`;
+ document.getElementById('status').textContent=`${first.poses[poseIndex].label} · both arms · opening ${Math.round(opening*1000)} mm · table ${modelName==='fr3'?`y=${(-first.table_height).toFixed(3)}`:`z=${first.table_height.toFixed(3)}`} m`;
  canvas.dataset.rendered='true';canvas.dataset.openingMm=String(Math.round(opening*1000));canvas.dataset.pose=String(poseIndex);canvas.dataset.drawCalls=String(drawCount);
  if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL rendering failed');}
-function fullView(){target=point(arm.base,[.30,0,.42]);distance=1.7;render()}function handView(){target=point(arm.poses[poseIndex].hand,[0,0,.075]);distance=.46;render()}
+function project(world,view){
+ const v=[...world,1], clip=[0,1,2,3].map(r=>v.reduce((sum,n,c)=>sum+n*view[c*4+r],0));
+ if(clip[3]<=0)return null;
+ return [(clip[0]/clip[3]+1)*canvas.clientWidth/2,(1-clip[1]/clip[3])*canvas.clientHeight/2];
+}
+function labelAt([x,y],text,colour='#172940'){
+ labels.font='bold 15px system-ui';labels.textAlign='center';labels.textBaseline='middle';
+ labels.lineWidth=4;labels.strokeStyle='white';labels.strokeText(text,x,y);
+ labels.fillStyle=colour;labels.fillText(text,x,y);
+}
+function paintLabel(world,text,view){const screen=project(world,view);if(screen)labelAt(screen,text)}
+function paintFrame(frame,length,name,view){
+ const start=project(point(frame,[0,0,0]),view);
+ if(!start)return;
+ for(const [j,axis] of ['X','Y','Z'].entries()){
+  const local=[0,0,0];local[j]=length;
+  const end=project(point(frame,local),view);
+  if(!end)continue;
+  const [dx,dy]=unit(sub(end,start)), colour=['#be2b32','#16814b','#2059b4'][j];
+  labels.lineCap='round';labels.lineWidth=5;labels.strokeStyle=colour;labels.fillStyle=colour;
+  labels.beginPath();labels.moveTo(...start);labels.lineTo(...end);labels.stroke();
+  labels.beginPath();labels.moveTo(...end);
+  labels.lineTo(end[0]-13*dx+5*dy,end[1]-13*dy-5*dx);
+  labels.lineTo(end[0]-13*dx-5*dy,end[1]-13*dy+5*dx);labels.fill();
+  labelAt([end[0]+12*dx,end[1]+12*dy],axis,colour);
+ }
+ labelAt([start[0],start[1]+19],name);
+}
+const panel=buffer([[-.15,.095,0],[.15,.095,0],[.15,.255,0],[-.15,.255,0]],[[0,2,1],[0,3,2]]);
+// Facing Quest LOCAL −Z, with the headset panel in front of the operator.
+const operatorBody=buffer(
+ [[-.075,.115,.20],[.075,.115,.20],[-.20,.055,.20],[.20,.055,.20],
+  [-.17,-.28,.20],[.17,-.28,.20],[-.13,-.41,.20],[.13,-.41,.20]],
+ [[0,2,4],[0,4,5],[0,5,1],[1,5,3],[4,6,7],[4,7,5]]);
+const operatorHead=buffer(
+ [[0,.198,.20],...Array.from({length:24},(_,i)=>{
+  const angle=i*Math.PI/12;
+  return [.072*Math.cos(angle),.198+.09*Math.sin(angle),.20];
+ })],Array.from({length:24},(_,i)=>[0,i+1,(i+1)%24+1]));
+function questTransform(){
+ // Columns are the world directions of Quest LOCAL +X, +Y and +Z.
+ return modelName==='fr3'
+  ? [[-1,0,0,.235],[0,-1,0,.10],[0,0,1,1.08],[0,0,0,1]]
+  : [[0,0,1,.83],[1,0,0,-.375],[0,1,0,.38],[0,0,0,1]];
+}
+function fullView(){
+ target=modelName==='fr3'?[.235,-.19,.40]:[.30,-.375,.42];
+ distance=Math.max(2.15,1.8*canvas.clientHeight/Math.max(1,canvas.clientWidth));
+ render();
+}
+function handView(){
+ const hands=arms.map(arm=>point(arm.poses[poseIndex].hand,[0,0,.075]));
+ target=hands[0].map((v,i)=>(v+hands[1][i])/2);
+ distance=Math.max(.56,2.4*Math.hypot(...sub(...hands)));
+ render();
+}
 bodyVolume.addEventListener('change',()=>{
  document.getElementById('bodyCover').checked=true;
  render();
 });
-armSelect.addEventListener('change',selectArm);options.addEventListener('change',()=>{poseIndex=+options.value;fullView()});document.querySelectorAll('input').forEach(x=>x.addEventListener('input',render));document.getElementById('homeView').onclick=fullView;document.getElementById('handView').onclick=handView;
-canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)});canvas.addEventListener('pointerup',()=>drag=null);canvas.addEventListener('pointermove',e=>{if(!drag)return;azimuth-=(e.clientX-drag[0])*.008;elevation=Math.max(-1.35,Math.min(1.35,elevation+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];render()});canvas.addEventListener('wheel',e=>{e.preventDefault();distance=Math.max(.14,Math.min(5,distance*Math.exp(e.deltaY*.001)));render()},{passive:false});window.addEventListener('resize',render);window.modelViewer={render,handView,fullView};selectArm();
+options.addEventListener('change',()=>{poseIndex=+options.value;fullView()});document.querySelectorAll('input').forEach(x=>x.addEventListener('input',render));document.getElementById('homeView').onclick=fullView;document.getElementById('handView').onclick=handView;
+canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)});canvas.addEventListener('pointerup',()=>drag=null);canvas.addEventListener('pointermove',e=>{if(!drag)return;azimuth-=(e.clientX-drag[0])*.008;elevation=Math.max(-1.35,Math.min(1.35,elevation+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];render()});canvas.addEventListener('wheel',e=>{e.preventDefault();distance=Math.max(.14,Math.min(5,distance*Math.exp(e.deltaY*.001)));render()},{passive:false});window.addEventListener('resize',render);window.modelViewer={render,handView,fullView};
+document.querySelectorAll('[data-model]').forEach(button=>button.addEventListener('click',()=>selectModel(button.dataset.model)));
+selectModel('panda');
 </script></body></html>

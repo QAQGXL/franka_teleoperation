@@ -1,0 +1,365 @@
+diff --git a/include/franka/control_timing.h b/include/franka/control_timing.h
+new file mode 100644
+index 0000000..bcfdd7d
+--- /dev/null
++++ b/include/franka/control_timing.h
+@@ -0,0 +1,13 @@
++// Copyright (c) 2017 Franka Emika GmbH
++// Use of this source code is governed by the Apache-2.0 license, see LICENSE
++#pragma once
++#include <cstdint>
++namespace franka {
++// Local host diagnostics, never part of RobotState or the FCI wire protocol.
++struct HostControlTiming {
++  uint64_t update_start_ns{0}, receive_start_ns{0}, receive_end_ns{0}, update_end_ns{0};
++  uint64_t update_cpu_ns{0};
++  uint32_t received_states{0};
++  bool waited{false};
++};
++}  // namespace franka
+diff --git a/include/franka/robot.h b/include/franka/robot.h
+index c6e96fb..19690da 100644
+--- a/include/franka/robot.h
++++ b/include/franka/robot.h
+@@ -7,6 +7,7 @@
+ #include <mutex>
+ #include <string>
+ 
++#include <franka/control_timing.h>
+ #include <franka/control_types.h>
+ #include <franka/duration.h>
+ #include <franka/lowpass_filter.h>
+@@ -177,6 +178,13 @@ class Robot {
+    *
+    * @see Robot::Robot to change behavior if realtime priority cannot be set.
+    */
++  HostControlTiming controlTiming() const noexcept;
++
++  void controlWithStartupObserver(
++      std::function<Torques(const RobotState&, Duration)> control_callback,
++      std::function<void(const RobotState&)> startup_observer, bool limit_rate,
++      double cutoff_frequency);
++
+   void control(std::function<Torques(const RobotState&, franka::Duration)> control_callback,
+                bool limit_rate = false,
+                double cutoff_frequency = kDefaultCutoffFrequency);
+diff --git a/src/gripper.cpp b/src/gripper.cpp
+index faae4cc..eeb7b36 100644
+--- a/src/gripper.cpp
++++ b/src/gripper.cpp
+@@ -48,6 +48,7 @@ GripperState convertGripperState(
+ Gripper::Gripper(const std::string& franka_address)
+     : network_{
+           std::make_unique<Network>(franka_address, research_interface::gripper::kCommandPort)} {
++  network_->enableConcurrentRequests();
+   connect<research_interface::gripper::Connect, research_interface::gripper::kVersion>(
+       *network_, &ri_version_);
+ }
+diff --git a/src/network.h b/src/network.h
+index 967f6ac..29640d1 100644
+--- a/src/network.h
++++ b/src/network.h
+@@ -90,7 +90,10 @@ class Network {
+   template <typename T, typename... TArgs>
+   uint32_t tcpSendRequest(TArgs&&... args);
+ 
++  void enableConcurrentRequests() noexcept { concurrent_requests_ = true; }
++
+  private:
++  bool concurrent_requests_{false};
+   template <typename T>
+   T udpBlockingReceiveUnsafe();
+ 
+@@ -172,6 +175,8 @@ void Network::tcpReadFromBuffer(std::chrono::microseconds timeout) try {
+   }
+ 
+   int available_bytes = tcp_socket_.available();
++  if (available_bytes == 0)
++    throw NetworkException("libfranka: server closed connection");
+   if (pending_response_.empty() &&
+       available_bytes >= static_cast<int>(sizeof(typename T::Header))) {
+     typename T::Header header;
+@@ -252,31 +257,44 @@ template <typename T>
+ typename T::Response Network::tcpBlockingReceiveResponse(uint32_t command_id,
+                                                          std::vector<uint8_t>* vl_buffer) {
+   using namespace std::literals::chrono_literals;  // NOLINT(google-build-using-namespace)
+-  std::unique_lock<std::mutex> lock(tcp_mutex_, std::defer_lock);
+-  decltype(received_responses_)::const_iterator received_response;
+-  do {
+-    lock.lock();
+-    tcpReadFromBuffer<T>(kTimeout);
+-    received_response = received_responses_.find(command_id);
+-    lock.unlock();
+-    std::this_thread::yield();
+-  } while (received_response == received_responses_.end());
+-
+-  auto message = *reinterpret_cast<const typename T::template Message<typename T::Response>*>(
+-      received_response->second.data());
+-  if (message.header.size < sizeof(message)) {
+-    throw ProtocolException("libfranka: Incorrect TCP message size.");
+-  }
+-
+-  if (vl_buffer != nullptr && message.header.size != sizeof(message)) {
+-    size_t data_size = message.header.size - sizeof(message);
+-    std::vector<uint8_t> data_buffer(data_size);
+-    std::memcpy(data_buffer.data(), &received_response->second[sizeof(message)], data_size);
+-    *vl_buffer = data_buffer;
++  while (true) {
++    {
++      std::unique_lock<std::mutex> lock(tcp_mutex_);
++      auto it = received_responses_.find(command_id);
++      if (it == received_responses_.end()) {
++        tcpReadFromBuffer<T>(concurrent_requests_ ? 0us : kTimeout);
++        it = received_responses_.find(command_id);
++      }
++      if (it != received_responses_.end()) {
++        using Message = typename T::template Message<typename T::Response>;
++        if (it->second.size() < sizeof(Message)) {
++          throw ProtocolException("libfranka: Incorrect TCP message size.");
++        }
++        const auto message = *reinterpret_cast<const Message*>(it->second.data());
++        if (message.header.size != it->second.size()) {
++          throw ProtocolException("libfranka: Incorrect TCP message size.");
++        }
++        if (vl_buffer != nullptr && message.header.size != sizeof(message)) {
++          vl_buffer->assign(it->second.begin() + sizeof(message), it->second.end());
++        }
++        // Copy and erase under the lock: another receiver can insert a reply
++        // and rehash the map as soon as the lock is released.
++        received_responses_.erase(it);
++        return message.getInstance();
++      }
++    }
++    if (concurrent_requests_) {
++      try {
++        // Wait outside the send/read mutex. Another receiver may drain the
++        // socket first; the next protected read is deliberately nonblocking.
++        tcp_socket_.poll(10000, Poco::Net::Socket::SELECT_READ);
++      } catch (const Poco::Exception& e) {
++        throw NetworkException(std::string("libfranka: TCP receive: ") + e.what());
++      }
++    } else {
++      std::this_thread::yield();
++    }
+   }
+-
+-  received_responses_.erase(received_response);
+-  return message.getInstance();
+ }
+ 
+ template <>
+diff --git a/src/robot.cpp b/src/robot.cpp
+index e3fd1fb..fde2bb9 100644
+--- a/src/robot.cpp
++++ b/src/robot.cpp
+@@ -49,6 +49,33 @@ Robot::ServerVersion Robot::serverVersion() const noexcept {
+   return impl_->serverVersion();
+ }
+ 
++HostControlTiming Robot::controlTiming() const noexcept {
++  return impl_->controlTiming();
++}
++
++void Robot::controlWithStartupObserver(
++    std::function<Torques(const RobotState&, franka::Duration)> control_callback,
++    std::function<void(const RobotState&)> startup_observer,
++    bool limit_rate,
++    double cutoff_frequency) {
++  std::unique_lock<std::mutex> lock(control_mutex_, std::try_to_lock);
++  if (!lock.owns_lock()) {
++    throw InvalidOperationException("libfranka: conflicting control/read operation during startup.");
++  }
++  if (!startup_observer) {
++    throw std::invalid_argument("libfranka: empty startup observer.");
++  }
++  impl_->setStartupStateObserver(std::move(startup_observer));
++  try {
++    ControlLoop<Torques> loop(*impl_, std::move(control_callback), limit_rate, cutoff_frequency);
++    impl_->setStartupStateObserver({});
++    loop.loop();
++  } catch (...) {
++    impl_->setStartupStateObserver({});
++    throw;
++  }
++}
++
+ void Robot::control(std::function<Torques(const RobotState&, franka::Duration)> control_callback,
+                     bool limit_rate,
+                     double cutoff_frequency) {
+diff --git a/src/robot_impl.cpp b/src/robot_impl.cpp
+index 82b2fd5..e84fa6c 100644
+--- a/src/robot_impl.cpp
++++ b/src/robot_impl.cpp
+@@ -1,3 +1,4 @@
++#include <time.h>
+ // Copyright (c) 2023 Franka Robotics GmbH
+ // Use of this source code is governed by the Apache-2.0 license, see LICENSE
+ #include "robot_impl.h"
+@@ -77,13 +78,31 @@ Robot::Impl::Impl(std::unique_ptr<Network> network, size_t log_size, RealtimeCon
+ RobotState Robot::Impl::updateMotion(
+     const std::optional<research_interface::robot::MotionGeneratorCommand>& motion_command,
+     const std::optional<research_interface::robot::ControllerCommand>& control_command) {
++  const auto clock_ns = [] {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++  };
++  const auto cpu_ns = [] {
++    timespec t{};
++    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
++    return uint64_t(t.tv_sec)*1000000000ULL+t.tv_nsec;
++  };
++  HostControlTiming timing;
++  timing.update_start_ns = clock_ns();
++  const auto cpu_start = cpu_ns();
+   network_->tcpThrowIfConnectionClosed();
+ 
+   research_interface::robot::RobotCommand robot_command =
+       sendRobotCommand(motion_command, control_command);
+ 
+-  RobotState state = convertRobotState(receiveRobotState());
++  timing.receive_start_ns = clock_ns();
++  const auto received = receiveRobotState(&timing);
++  timing.receive_end_ns = clock_ns();
++  RobotState state = convertRobotState(received);
+   logger_.log(state, robot_command);
++  timing.update_cpu_ns = cpu_ns()-cpu_start;
++  timing.update_end_ns = clock_ns();
++  host_timing_ = timing;
+ 
+   return state;
+ }
+@@ -180,25 +199,45 @@ research_interface::robot::RobotCommand Robot::Impl::sendRobotCommand(
+   return robot_command;
+ }
+ 
+-research_interface::robot::RobotState Robot::Impl::receiveRobotState() {
++research_interface::robot::RobotState Robot::Impl::receiveRobotState(HostControlTiming* timing) {
+   research_interface::robot::RobotState latest_accepted_state;
+   latest_accepted_state.message_id = message_id_;
+ 
+-  // If states are already available on the socket, use the one with the most recent message ID.
+   research_interface::robot::RobotState received_state{};
+-  while (network_->udpReceive(&received_state)) {
+-    if (received_state.message_id > latest_accepted_state.message_id) {
+-      latest_accepted_state = received_state;
++  const auto drain = [&] {
++    // Bound a burst/faulty sender instead of letting a continuously replenished
++    // queue prevent callback entry indefinitely. Never issue a command from a
++    // state selected out of an unbounded backlog.
++    unsigned count = 0;
++    while (count < 32 && network_->udpReceive(&received_state)) {
++      ++count;
++      if (timing) ++timing->received_states;
++      if (received_state.message_id > latest_accepted_state.message_id)
++        latest_accepted_state = received_state;
+     }
+-  }
++    if (count == 32)
++      throw NetworkException("libfranka: excessive robot-state receive backlog");
++  };
++  drain();
+ 
+   // If there was no valid state on the socket, we need to wait.
++  const bool waited = latest_accepted_state.message_id == message_id_;
++  if (timing) timing->waited = waited;
++  unsigned blocking_received = 0;
+   while (latest_accepted_state.message_id == message_id_) {
+     received_state = network_->udpBlockingReceive<decltype(received_state)>();
++    if (++blocking_received == 32)
++      throw NetworkException("libfranka: excessive outdated robot-state receive backlog");
++    if (timing) ++timing->received_states;
+     if (received_state.message_id > latest_accepted_state.message_id) {
+       latest_accepted_state = received_state;
+     }
+   }
++  // The receiver may have been descheduled after the blocking syscall, while
++  // newer states queued. Preserve real message IDs/periods; do not retimestamp
++  // the older packet or return it when a newer packet is already available.
++  if (waited)
++    drain();
+ 
+   updateState(latest_accepted_state);
+   return latest_accepted_state;
+@@ -288,6 +327,49 @@ uint32_t Robot::Impl::startMotion(
+       throw std::invalid_argument("libfranka robot: Invalid controller mode given.");
+   }
+ 
++  if (startup_state_observer_) {
++    using Move = research_interface::robot::Move;
++    const uint32_t move_id = network_->tcpSendRequest<Move>(
++        controller_mode, motion_generator_mode, maximum_path_deviation, maximum_goal_pose_deviation,
++        use_async_motion_generator, maximum_velocities);
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
++    try {
++      const auto observe_next = [&]() {
++        if (std::chrono::steady_clock::now() >= deadline) {
++          throw NetworkException("libfranka: observed control startup exceeded one second.");
++        }
++        const auto state = updateMotion(std::nullopt, std::nullopt);
++        startup_state_observer_(state);
++      };
++      // Keep consuming actual UDP observations while the first Move response is
++      // pending. No torque or motion command is supplied by the observer.
++      while (!network_->tcpReceiveResponse<Move>(move_id, [&](const Move::Response& response) {
++        // This response acknowledges our request. Mode observations may already
++        // show its transition; the ordinary pre-observation check would wrongly
++        // classify a valid MotionStarted acknowledgement as an extra motion.
++        if (response.status != Move::Status::kMotionStarted)
++          handleCommandResponse<Move>(response);
++      })) {
++        observe_next();
++      }
++      while (motion_generator_mode_ != current_move_motion_generator_mode_ ||
++             controller_mode_ != current_move_controller_mode_) {
++        if (network_->tcpReceiveResponse<Move>(move_id, [&](const Move::Response& response) {
++              handleCommandResponse<Move>(response);
++            }))
++          break;
++        observe_next();
++      }
++      logger_.flush();
++      return move_id;
++    } catch (...) {
++      // ControlLoop's constructor has not completed yet, so its usual exception
++      // cancellation is not active. Preserve the initiating exception.
++      try { cancelMotion(move_id); } catch (...) {}
++      throw;
++    }
++  }
++
+   const uint32_t move_command_id = executeCommand<research_interface::robot::Move>(
+       controller_mode, motion_generator_mode, maximum_path_deviation, maximum_goal_pose_deviation,
+       use_async_motion_generator, maximum_velocities);
+diff --git a/src/robot_impl.h b/src/robot_impl.h
+index 2ec31a3..84daa2a 100644
+--- a/src/robot_impl.h
++++ b/src/robot_impl.h
+@@ -73,6 +73,11 @@ class Robot::Impl : public RobotControl {
+    * @return RobotState the current robot state
+    */
+   virtual RobotState readOnce();
++  HostControlTiming controlTiming() const noexcept { return host_timing_; }
++  void setStartupStateObserver(std::function<void(const RobotState&)> observer) {
++    startup_state_observer_ = std::move(observer);
++  }
++
+ 
+   /**
+    * Updates the joint-level based torque commands of an active joint effort control
+@@ -313,12 +318,14 @@ class Robot::Impl : public RobotControl {
+   research_interface::robot::RobotCommand sendRobotCommand(
+       const std::optional<research_interface::robot::MotionGeneratorCommand>& motion_command,
+       const std::optional<research_interface::robot::ControllerCommand>& control_command) const;
+-  research_interface::robot::RobotState receiveRobotState();
++  research_interface::robot::RobotState receiveRobotState(HostControlTiming* timing = nullptr);
+   void updateState(const research_interface::robot::RobotState& robot_state);
+ 
+   std::unique_ptr<Network> network_;  // NOLINT(readability-identifier-naming)
+ 
+-  RobotStateLogger logger_;  // NOLINT(readability-identifier-naming)
++  RobotStateLogger logger_;
++  HostControlTiming host_timing_{};
++  std::function<void(const RobotState&)> startup_state_observer_;  // NOLINT(readability-identifier-naming)
+ 
+   const RealtimeConfig realtime_config_;  // NOLINT(readability-identifier-naming)
+   uint16_t ri_version_;                   // NOLINT(readability-identifier-naming)

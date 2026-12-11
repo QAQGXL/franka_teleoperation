@@ -1,8 +1,9 @@
-# Franka Panda + Quest 3 teleoperation
+# Franka Panda and FR3 teleoperation with Quest 3
 
-Run one or two legacy Franka Panda (FER) arms with the Quest 3 over USB. Use Ubuntu
-22.04 and Docker Compose v2. Hardware runs require a PREEMPT_RT host, compatible
-firmware, and a wired robot network.
+Teleoperate one or two legacy Franka Panda (FER) arms or two Franka Research 3
+(FR3) arms with the Quest 3 over USB. Use Ubuntu 22.04 and Docker Compose v2.
+Hardware runs require a PREEMPT_RT host, compatible firmware, and a wired robot
+network.
 
 ## 1. Build the ROS workspace
 
@@ -12,36 +13,33 @@ On the PC host, clone the repository if you need a checkout.
 git clone https://github.com/jiachunl0727/franka_teleoperation.git
 ```
 
-From the repository root, open the ROS container.
+From the repository root, build and open the container for your robots. Both
+images compile the ROS workspace during the Docker build. Rebuild the selected
+image after code changes. Host YAML edits take effect on the next launch.
+
+### Panda
 
 ```bash
 docker compose -f docker/compose.yaml build
-docker compose -f docker/compose.yaml run --rm --name franka-teleop panda-ros2
+docker compose -f docker/compose.yaml run --rm panda-ros2
 ```
 
-Inside the ROS container, build and source the workspace.
+### Dual FR3
 
 ```bash
-cd /ws
-source /opt/ros/humble/setup.bash
-bash scripts/fetch_teleop_dependencies.sh
-apt-get update
-rosdep update
-rosdep install --from-paths src --ignore-src --rosdistro humble -y \
-  --skip-keys ament_cmake_clang_format
-colcon build --base-paths src --symlink-install --packages-up-to teleop_bringup \
-  --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-source install/setup.bash
+docker compose -f docker/fr3-compose.yaml build
+docker compose -f docker/fr3-compose.yaml run --rm fr3-ros2
 ```
-
-After updating an existing checkout, stop bringup, run
-`bash scripts/apply_teleop_dependency_patches.sh`, then rerun `colcon build`
-and source the workspace again. [Build and dependency details](docs/DEVELOPMENT.md)
 
 ## 2. Select the runtime profile
 
-- One arm uses [single_panda.yaml](src/teleop_bringup/config/single_panda/single_panda.yaml).
-- Two arms use [dual_panda.yaml](src/teleop_bringup/config/dual_panda/dual_panda.yaml).
+- One Panda uses [single_panda.yaml](src/teleop_bringup/config/single_panda/single_panda.yaml).
+- Two Pandas use [dual_panda.yaml](src/teleop_bringup/config/dual_panda/dual_panda.yaml).
+- Two FR3 arms use [dual_fr3.yaml](src/teleop_bringup/config/dual_fr3/dual_fr3.yaml).
+  It defaults to `mock`.
+
+Both containers mount the repository at `/ws` and expose the host parameter
+files through their installed ROS package shares.
 
 Set `pipeline.backend` to `mock` for a robot-free run. Before setting it to
 `hardware`, verify the selected robot IPs, controller mapping, home path, Hand
@@ -91,14 +89,19 @@ For hardware, stop any existing control session and activate FCI in Desk for
 each selected robot. Keep the physical stop accessible. Release the triggers
 and center the sticks. Leave each enabled Hand empty with room to calibrate.
 
-In the ROS container at `/ws`, launch the selected profile.
+In either ROS container, select the profile that matches the robot setup.
 
 ```bash
-source install/setup.bash
-profile=single_panda  # Use dual_panda for two arms.
+source /opt/teleop/install/setup.bash
+profile=single_panda  # Choose single_panda, dual_panda, or dual_fr3.
 ros2 launch teleop_bringup teleoperation.launch.py \
   runtime_config:="/ws/src/teleop_bringup/config/${profile}/${profile}.yaml"
 ```
+
+The FR3 profile targets two FR3 Arm v2.0 robots running System Image 5.9.2.
+Before selecting the hardware backend, verify Arbitrary Mounting for both
+sideways-installed arms and follow the [FR3 commissioning notes](docs/DUAL_FR3.md).
+Recenter the Quest while facing the shared world `−Z` direction.
 
 Before engaging, check the headset shows USB connected and clock valid. For a
 hardware run, wait for `Arm control ready` for each arm and
@@ -117,13 +120,14 @@ hardware run, wait for `Arm control ready` for each arm and
 ## 5. Stop or reconnect
 
 - To finish a menu recording, press left Menu and wait for `Recording idle`
-  in the launch terminal. The shipped profiles save bags under `log/quest_bags/`.
+  in the launch terminal. Panda saves bags under `log/quest_bags/` and FR3
+  under `log/fr3/quest_bags/`.
 - Release the triggers and center the sticks. Press **Ctrl+C** in the ROS
   terminal to stop bringup. Use `exit` to leave the container.
 - After a USB replug, rerun `bash scripts/quest_adb_reverse.sh 45454` on the
   host.
-- After a single-arm CBF protective hold, leave the trigger released until
-  tracking status returns to `position_hold`, then press to re-engage.
+- After a CBF protective hold, keep the trigger released on each arm until
+  all tracking statuses return to `position_hold`, then press to re-engage.
 - After input loss or recentering, wait for valid input, then release and press
   the trigger to re-engage.
 

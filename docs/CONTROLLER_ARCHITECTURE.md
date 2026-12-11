@@ -79,7 +79,7 @@ The filter has one hard-row QP formulation with seven torque variables and no sl
 
 Inter-arm collision checking uses one supported policy: `independent`. Each arm checks its current model against the latest valid peer snapshot, subject to the configured age and timestamp-skew limits. CBF diagnostics report status, hard-row residuals and timing. Invalid models, failed solves, failed verification and deadline overruns follow the configured protective handling path.
 
-In single-arm filtered mode, the owner can leave a CBF protective hold in the
+In filtered mode, the controller can leave a CBF protective hold in the
 same control session. With the arm nearly stationary and fresh post-fault
 trigger-release input, the owner verifies the actuator-limited protective
 torque against fresh CBF rows for 100 consecutive cycles. This includes the
@@ -90,8 +90,10 @@ protective hold and delays another attempt by 100 ms. A successful check sequenc
 returns to measured joint hold. A fresh released sample from that hold arms
 the next trigger press. The owner discards pre-recovery commands and cancels
 any interrupted homing trajectory.
-Dual-arm protective holds require a restart. Invalid model data terminates
-control.
+In dual-arm mode, both arms enter the hold when either filter trips. Both
+triggers must stay released, and both owners must complete verification together
+before the shared hold clears. Recovery checks include inter-arm collision
+constraints when configured. Invalid model data terminates control.
 
 ## Bringup owns orchestration
 

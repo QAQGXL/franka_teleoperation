@@ -25,9 +25,9 @@ controller:
   dynamics_model_file: package://teleop_controllers/config/panda_oscbf.urdf
 ```
 
-The single- and dual-arm runtime YAMLs select
-`package://teleop_controllers/config/panda_umi.urdf` in their shared controller
-settings. The model adds two measured 5 g UMI attachments to the retained stock
+The single Panda and the left Panda in the dual launch select
+`package://teleop_controllers/config/panda_umi.urdf`. The right Panda has a
+per-arm override selecting the stock `panda_oscbf.urdf`. The model adds two measured 5 g UMI attachments to the retained stock
 fingers. Generic standalone control defaults to the base file. See
 [finger integration and recorded avoidance checks](cbf/UMI_FINGERS_AND_OFFLINE_AVOIDANCE.md)
 for transforms, estimated inertia, fixed-opening approximation and collision sweep.

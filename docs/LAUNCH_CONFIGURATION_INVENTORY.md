@@ -103,7 +103,7 @@ The standalone routing files use the same arm schema. `arms.yaml` provides one r
 
 | Key | Single | Dual shared | Standalone | Effect or constraint | Location or review status |
 | --- | --- | --- | --- | --- | --- |
-| `dynamics_model_file` | `package://teleop_controllers/config/panda_umi.urdf` | `package://teleop_controllers/config/panda_umi.urdf` | `package://teleop_controllers/config/panda_oscbf.urdf` | Select the URDF model resource shared by the torque law and CBF. Both dual arms inherit the shared model. | Runtime |
+| `dynamics_model_file` | `package://teleop_controllers/config/panda_umi.urdf` | `package://teleop_controllers/config/panda_umi.urdf` | `package://teleop_controllers/config/panda_oscbf.urdf` | Select the URDF model resource shared by the torque law and CBF. The dual profile overrides the right arm with `panda_oscbf.urdf`. | Runtime |
 | `cartesian_control_law` | `cartesian_tracking` | `cartesian_tracking` | `cartesian_tracking` | Select cartesian_tracking or inverse_dynamics. | Runtime |
 | `inverse_dynamics_stiffness` | `[750.0, 750.0, 750.0, 75.0, 75.0, 75.0]` | `[750.0, 750.0, 750.0, 75.0, 75.0, 75.0]` | `[1000.0, 1000.0, 1000.0, 100.0, 100.0, 100.0]` | Task stiffness and modal damping ratio, then seven-joint posture gains for the inverse-dynamics law. | Profile |
 | `inverse_dynamics_damping_ratio` | `1.0` | `1.0` | `1.0` | Task stiffness and modal damping ratio, then seven-joint posture gains for the inverse-dynamics law. | Profile |
@@ -186,7 +186,7 @@ The standalone routing files use the same arm schema. `arms.yaml` provides one r
 | `config_file` | `package://cbf_safety_filter/config/single_panda/cbf.yaml` | `package://cbf_safety_filter/config/dual_panda/cbf.yaml` | `""` | Required when enabled. Absolute path or package://cbf_safety_filter resource. | Runtime |
 | `hardware_mode` | `filtered` | `filtered` | — | shadow or filtered. Enabled hardware CBF requires an explicit choice. Dual arms must match. Mock defaults to filtered. | Runtime |
 
-Per-arm overrides use `arm_settings.<arm>.<section>.<key>` for controller, Hand and CBF only. Each section uses the same keys as the global section and overrides it per arm. The dual YAML selects `panda_umi.urdf` for both arms in the shared `controller` section. A runtime document must provide a nonempty `arms` mapping. Feature-only controller or Hand documents can also contain `arm_settings` and the other validated feature mappings.
+Per-arm overrides use `arm_settings.<arm>.<section>.<key>` for controller, Hand and CBF only. Each section uses the same keys as the global section and overrides it per arm. The dual YAML selects `panda_umi.urdf` in the shared `controller` section and overrides the right Panda with `panda_oscbf.urdf`. A runtime document must provide a nonempty `arms` mapping. Feature-only controller or Hand documents can also contain `arm_settings` and the other validated feature mappings.
 
 ## Referenced CBF profiles
 

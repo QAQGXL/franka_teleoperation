@@ -136,7 +136,16 @@ struct PoseFeedback {
 // Lifecycle and peer snapshots for independently filtered arm owners.
 struct RuntimeSession {
   std::atomic<bool> failed{false};
-  std::atomic<bool> protective_stop{false};
+  std::atomic<uint64_t> protective_fault_ns{0};
+  std::array<std::atomic<uint64_t>, 2> verified_hold_ns{};
+  bool cbf_recovery_enabled{false};
+  bool protective_stop() const noexcept {
+    return protective_fault_ns.load(std::memory_order_acquire) != 0;
+  }
+  void request_protective_stop(uint64_t now) noexcept {
+    uint64_t clear = 0;
+    protective_fault_ns.compare_exchange_strong(clear, now, std::memory_order_acq_rel);
+  }
   std::array<std::atomic<bool>, 2> finishing{};
   int arms{1};
   std::array<std::unique_ptr<ft::LatestSnapshot<cbf::PeerSnapshot>>, 2> collision_exchange;
@@ -194,8 +203,21 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
   cbf::Status cbf_fault = cbf::Status::disabled;
   try {
     const auto backend = parameter<std::string>(node, "backend", "mock");
+    const auto controller_id = parameter<std::string>(node, "controller_id", "right");
+#ifdef TELEOP_BUILD_FR3
+    const Eigen::Vector3d gravity(0, controller_id == "left" ? 9.81 : -9.81, 0);
+#else
+    const Eigen::Vector3d gravity(0, 0, -9.81);
+#endif
     const ft::UrdfPandaModel dynamics(
-        model_path(parameter<std::string>(node, "dynamics_model_file", kUrdfResource)));
+        model_path(parameter<std::string>(node, "dynamics_model_file", kUrdfResource)), gravity);
+#ifdef TELEOP_BUILD_FR3
+    if (dynamics.joint_prefix() != "fr3v2_")
+      throw std::invalid_argument("the FR3 build requires an FR3 v2 dynamics model");
+#else
+    if (backend == "hardware" && dynamics.joint_prefix() != "panda_")
+      throw std::invalid_argument("the Panda SDK cannot control an FR3");
+#endif
     RCLCPP_INFO(node->get_logger(), "Dynamics model=oscbf_urdf file=%s fnv1a64=%s",
                 dynamics.filename().c_str(), dynamics.fingerprint().c_str());
     const auto ip = parameter<std::string>(node, "robot_ip", "");
@@ -205,7 +227,6 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     const auto pose_topic =
         parameter<std::string>(node, "measured_pose_topic", "teleop_anchor_pose");
     const auto state_topic = parameter<std::string>(node, "state_topic", "robot_state");
-    const auto controller_id = parameter<std::string>(node, "controller_id", "right");
     const auto raw_topic = parameter<std::string>(
         node, "controller_state_topic", "/quest_usb_bridge/" + controller_id + "/controller_state");
     const auto home_button = controller_id == "left" ? "x" : "a";
@@ -797,7 +818,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
           sensor_msgs::msg::JointState joint;
           joint.header = pose.header;
           for (int j = 0; j < 7; ++j)
-            joint.name.push_back("panda_joint" + std::to_string(j + 1));
+            joint.name.push_back(dynamics.joint_prefix() + "joint" + std::to_string(j + 1));
           joint.position.assign(sample.state.q.data(), sample.state.q.data() + 7);
           joint.velocity.assign(sample.state.dq.data(), sample.state.dq.data() + 7);
           joints->publish(joint);
@@ -962,11 +983,32 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
     uint64_t control_request_ns = 0;
     uint64_t startup_observation_count = 0, last_startup_observation_ns = 0;
     bool filter_prepared_this_cycle = false;
-    const bool cbf_recovery_enabled = count == 1 && cbf_filter && !cbf_shadow;
+    constexpr uint64_t kPeerVerifiedHoldMaxAgeNs = 5'000'000;
     constexpr uint64_t kCbfRetryDelayNs = 100'000'000;
     constexpr int kCbfVerifiedHoldCycles = 100;
     uint64_t cbf_fault_ns = 0, cbf_retry_ns = 0;
     int cbf_verified_hold_cycles = 0;
+    const auto observe_protective_stop = [&]() {
+      const auto fault = session.protective_fault_ns.load(std::memory_order_acquire);
+      if (fault == 0)
+        return;
+      if (fault != cbf_fault_ns) {
+        cbf_fault_ns = fault;
+        cbf_retry_ns = fault + kCbfRetryDelayNs;
+        cbf_verified_hold_cycles = 0;
+        session.verified_hold_ns[arm].store(0, std::memory_order_release);
+      }
+      manager.request_protective_stop(ft::Reason::cbf_failure);
+    };
+    const auto apply_protective_hold = [&](Telemetry& sample, const ft::ActuatorBounds& bounds,
+                                           double period) {
+      observe_protective_stop();
+      const auto stopped = manager.update(sample.state, monotonic_ns(), period);
+      sample.homing = stopped.homing;
+      sample.output = stopped.control;
+      sample.motion_requested = false;
+      sample.output.torque = bounds.clamp(sample.output.nominal);
+    };
     const auto reject_cbf = [&](cbf::Status status, const char* stage, Telemetry& sample,
                                 const ft::ActuatorBounds& bounds, double period,
                                 bool nominal_available) {
@@ -1018,18 +1060,8 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         session.failed.store(true, std::memory_order_release);
         throw CbfRejected{status};
       }
-      // Enter bounded braking and hold. During single-arm recovery the filter
-      // may verify the protective torque, but cannot replace it.
-      cbf_fault_ns = monotonic_ns();
-      cbf_retry_ns = cbf_fault_ns + kCbfRetryDelayNs;
-      cbf_verified_hold_cycles = 0;
-      session.protective_stop.store(true, std::memory_order_release);
-      manager.request_protective_stop(ft::Reason::cbf_failure);
-      const auto stopped = manager.update(sample.state, monotonic_ns(), period);
-      sample.homing = stopped.homing;
-      sample.output = stopped.control;
-      sample.motion_requested = false;
-      sample.output.torque = bounds.clamp(sample.output.nominal);
+      session.request_protective_stop(monotonic_ns());
+      apply_protective_hold(sample, bounds, period);
       terminal.protective_command_issued = true;
       terminal.protective_command = sample.output.torque;
       if (!terminal_events->push(terminal))
@@ -1053,6 +1085,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       bool outgoing_verified = false;
       bool held_local_correction_verified = false;
       bool recovery_probe = false;
+      observe_protective_stop();
       ft::Command c;
       const auto overflow_count = overflows.load(std::memory_order_acquire);
       const bool overflow = overflow_count != seen_overflows;
@@ -1076,8 +1109,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         manager.shutdown();
       }
       telemetry.cycle = ++cycle;
-      if (session.protective_stop.load(std::memory_order_acquire))
-        manager.request_protective_stop(ft::Reason::cbf_failure);
+      observe_protective_stop();
       // ROS can enqueue input after the RobotState snapshot was timestamped.
       // Evaluate input watchdogs after draining the queues, so newly received
       // input cannot appear to arrive in the future. Keep the original model
@@ -1092,14 +1124,16 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         reject_cbf(cbf::Status::invalid_model, "peer_owner_failure", telemetry, *bounds, period,
                    false);
       cbf::Status preparation_status = cbf::Status::invalid_model;
-      auto prepare_filter = [&](bool movable) noexcept {
+      const auto model_view = [&]() noexcept {
         const auto& m = telemetry.model;
         if (cbf_filter->configuration().uses_body_volumes)
           finger_opening_exchange.read(finger_opening);
-        const cbf::ModelView view{m.q, m.dq, m.mass, m.coriolis, m.frame_pose,
-                                  m.frame_jacobian, telemetry.stamp_ns, finger_opening};
+        return cbf::ModelView{m.q, m.dq, m.mass, m.coriolis, m.frame_pose,
+                              m.frame_jacobian, telemetry.stamp_ns, finger_opening};
+      };
+      auto prepare_filter = [&](bool movable) noexcept {
         preparation_status = cbf_filter->prepare(
-            view, {bounds->lower, bounds->upper}, period, monotonic_ns(),
+            model_view(), {bounds->lower, bounds->upper}, period, monotonic_ns(),
             session.collision_exchange[arm] ? &peer_snapshot : nullptr,
             session.collision_exchange[arm] ? &collision_exchange : nullptr, movable);
         filter_prepared_this_cycle = true;
@@ -1107,7 +1141,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       const auto before_reference = [](void* context, bool movable) noexcept {
         (*static_cast<const decltype(prepare_filter)*>(context))(movable);
       };
-      const bool already_protective = session.protective_stop.load(std::memory_order_acquire);
+      const bool already_protective = cbf_fault_ns != 0;
       const auto managed = manager.update(
           telemetry.state, input_check_ns, period,
           cbf_filter && !already_protective ? +before_reference : nullptr,
@@ -1149,13 +1183,15 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         motion_diagnostics.push(diagnostic);
       }
       // Package-local actuator clipping applies to every nominal law and backend.
-      if (session.protective_stop.load(std::memory_order_acquire)) {
+      if (cbf_fault_ns != 0 || session.protective_stop()) {
+        if (!telemetry.output.protective_stop)
+          apply_protective_hold(telemetry, *bounds, period);
         telemetry.output.torque = bounds->clamp(telemetry.output.nominal);
-        if (cbf_recovery_enabled && input_check_ns >= cbf_retry_ns &&
+        if (session.cbf_recovery_enabled && input_check_ns >= cbf_retry_ns &&
             running.load(std::memory_order_acquire) &&
             manager.cbf_recovery_ready(telemetry.state, input_check_ns, cbf_fault_ns)) {
           recovery_probe = true;
-          prepare_filter(false);
+          prepare_filter(count == 2);
           if (preparation_status == cbf::Status::invalid_model)
             reject_cbf(preparation_status, "recovery_prepare", telemetry, *bounds, period, true);
           if (preparation_status == cbf::Status::solved_hard) {
@@ -1173,14 +1209,41 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
           if (!outgoing_verified) {
             cbf_verified_hold_cycles = 0;
             cbf_retry_ns = checked_ns + kCbfRetryDelayNs;
-          } else if (++cbf_verified_hold_cycles >= kCbfVerifiedHoldCycles &&
-                     manager.rearm_after_cbf_hold(telemetry.state, checked_ns, cbf_fault_ns)) {
-            session.protective_stop.store(false, std::memory_order_release);
-            protective_reported = false;
-            terminal_snapshot->present = false;
+          } else {
+            cbf_verified_hold_cycles =
+                std::min(cbf_verified_hold_cycles + 1, kCbfVerifiedHoldCycles);
           }
         } else {
           cbf_verified_hold_cycles = 0;
+          if (session.collision_exchange[arm]) {
+            session.collision_exchange[arm]->publish(
+                cbf::collision_snapshot(model_view(), cbf_filter->configuration()));
+          }
+        }
+        const bool verified = cbf_verified_hold_cycles == kCbfVerifiedHoldCycles &&
+                              telemetry.stamp_ns > cbf_fault_ns;
+        session.verified_hold_ns[arm].store(verified ? telemetry.stamp_ns : 0,
+                                            std::memory_order_release);
+        if (verified) {
+          const auto peer_ns = session.verified_hold_ns[1 - arm].load(std::memory_order_acquire);
+          const auto now = monotonic_ns();
+          if (count == 1 || (peer_ns > cbf_fault_ns && now - peer_ns <= kPeerVerifiedHoldMaxAgeNs)) {
+            // A readiness sample from a preceding fault cannot clear this one.
+            auto fault = cbf_fault_ns;
+            session.protective_fault_ns.compare_exchange_strong(
+                fault, 0, std::memory_order_acq_rel);
+          }
+          if (!session.protective_stop() &&
+              manager.rearm_after_cbf_hold(telemetry.state, now, cbf_fault_ns)) {
+            cbf_fault_ns = 0;
+            protective_reported = false;
+            terminal_snapshot->present = false;
+          }
+        }
+        if (cbf_fault_ns != 0 && !session.protective_stop()) {
+          // The peer released the shared latch, but this owner lost readiness.
+          session.request_protective_stop(monotonic_ns());
+          observe_protective_stop();
         }
       } else if (!cbf_filter) {
         // Exact pre-CBF nominal/clipping path; no solver/model/geometry work.
@@ -1195,7 +1258,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         if (!filtered.accepted()) {
           reject_cbf(filtered.status, "solve", telemetry, *bounds, period, true);
         }
-        if (session.protective_stop.load(std::memory_order_acquire)) {
+        if (session.protective_stop()) {
           // reject_cbf has replaced the nominal law with protective braking.
         } else {
           auto command = bounds->clamp(filtered.torque);
@@ -1211,25 +1274,29 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
               reject_cbf(cbf::Status::constraint_violation, "held_arm_requires_intervention",
                          telemetry, *bounds, period, true);
           }
-          if (!session.protective_stop.load(std::memory_order_acquire) &&
+          if (!session.protective_stop() &&
               ((command - filtered.torque).cwiseAbs().maxCoeff() >
                    cbf_filter->configuration().hard_tolerance ||
                !cbf_filter->verify_command(command))) {
             reject_cbf(cbf::Status::constraint_violation, "verify", telemetry, *bounds, period,
                        true);
           }
-          if (!session.protective_stop.load(std::memory_order_acquire)) {
+          if (!session.protective_stop()) {
             telemetry.output.torque = command;
             outgoing_verified = true;
           }
         }
       }
       if (cbf_filter && !already_protective &&
-          !session.protective_stop.load(std::memory_order_acquire) &&
+          !session.protective_stop() &&
           (monotonic_ns() - telemetry.stamp_ns) * 1e-3 >
               cbf_filter->configuration().max_callback_time_us)
         reject_cbf(cbf::Status::timing_overrun, "callback_deadline", telemetry, *bounds, period,
                    true);
+      if (session.protective_stop() && !telemetry.output.protective_stop) {
+        apply_protective_hold(telemetry, *bounds, period);
+        outgoing_verified = false;
+      }
       const double slew = maximum_torque_rate * std::min(period, .001);
       telemetry.output.rate_limited =
           ((telemetry.output.nominal - telemetry.state.previous_torque).array().abs() > slew).any();
@@ -1264,7 +1331,7 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
       if (!tracking_queue->push(tracking))
         tracking_drops.fetch_add(1, std::memory_order_relaxed);
       if (cbf_filter && (recovery_probe ||
-                         !session.protective_stop.load(std::memory_order_acquire))) {
+                         !session.protective_stop())) {
         if (!cbf_diagnostics->emplace([&](CbfDiagnostic& diagnostic) noexcept {
               diagnostic.result = cbf_filter->last_result();
               diagnostic.native_recovery_qp =
@@ -1310,7 +1377,10 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
         // Fixed fixture, not a dynamics, reachability, or collision model.
         Telemetry sample;
         sample.state.position << 0.4, 0, 0.4;
-        sample.state.q << 0, -0.7854, 0, -2.3562, 0, 1.5708, 0.7854;
+        if (dynamics.joint_prefix() == "fr3v2_")
+          sample.state.q = tracking_parameters.home_joint_position;
+        else
+          sample.state.q << 0, -0.7854, 0, -2.3562, 0, 1.5708, 0.7854;
         sample.state.jacobian.leftCols<6>().setIdentity();
         ft::UrdfModelOutput evaluated;
         const auto evaluate_mock = [&] {
@@ -1367,6 +1437,22 @@ int run_arm(const std::shared_ptr<rclcpp::Node>& node, int arm, RuntimeSession& 
                 << " last_motion_errors=" << startup_state.last_motion_errors;
         RCLCPP_INFO(node->get_logger(), "%s", startup.str().c_str());
         ft::require_idle_control_start(startup_state);
+#ifdef TELEOP_BUILD_FR3
+        const Eigen::Map<const Eigen::Vector3d> reported_gravity(startup_state.O_ddP_O.data());
+        if (!reported_gravity.allFinite())
+          throw std::runtime_error("FR3 reported non-finite stationary gravity");
+        if ((reported_gravity - gravity).norm() > 0.5) {
+          // FCI can report the upright vector on a sideways-mounted FR3.
+          const Eigen::Vector3d upright_gravity(0.0, 0.0, -9.81);
+          if (!reported_gravity.isApprox(upright_gravity, 1e-6))
+            throw std::runtime_error("FR3 stationary gravity disagrees with the configured mounting");
+          RCLCPP_WARN(node->get_logger(),
+                      "FR3 FCI O_ddP_O=[%.3f, %.3f, %.3f] differs from configured gravity "
+                      "[%.3f, %.3f, %.3f] m/s^2. The teleop dynamics model uses the configured vector.",
+                      reported_gravity.x(), reported_gravity.y(), reported_gravity.z(),
+                      gravity.x(), gravity.y(), gravity.z());
+        }
+#endif
         if (session.collision_exchange[arm]) {
           const auto feedback = ft::franka_model_feedback(startup_state, dynamics);
           const auto& m = feedback.model;
@@ -1698,6 +1784,8 @@ int main(int argc, char* argv[]) {
       throw std::runtime_error("hardware control requires memory locking");
     RuntimeSession session;
     session.arms = count;
+    session.cbf_recovery_enabled = cbf_enabled[0] && cbf_modes[0] == "filtered" &&
+                                  (count == 1 || (cbf_enabled[1] && cbf_modes[1] == "filtered"));
     if (count == 2) {
       std::array<cbf::Configuration, 2> configurations;
       for (int arm = 0; arm < 2; ++arm) {

@@ -246,13 +246,14 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
   }
   timing.next(kinematics_us);
   std::optional<PointKinematicsWorkspace> workspace;
-  if (config_.table.enabled || config_.obstacles.enabled || config_.self_collision.enabled ||
+  if (config_.table.enabled || config_.platform.enabled || config_.obstacles.enabled ||
+      config_.self_collision.enabled ||
       config_.inter_arm.enabled)
     workspace.emplace(m, config_.world_from_base);
   // Publish the very same point values that local constraints consume. No
   // separate point-derivative pass and no cross-cycle geometry cache.
   if (config_.self_collision.enabled || config_.inter_arm.enabled ||
-      (config_.table.enabled && config_.uses_body_volumes))
+      ((config_.table.enabled || config_.platform.enabled) && config_.uses_body_volumes))
     for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
       const auto b = position_body_volume(config_.body_spheres[i], m, config_);
       body_radii_[i] = b.radius;
@@ -263,9 +264,16 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
         fixed.position = config_.world_from_base * offset;
         return fixed;
       };
-      bodies_[i] = evaluate_body(b.offset);
-      if (config_.uses_body_volumes)
-        body_ends_[i] = b.span.isZero(0) ? bodies_[i] : evaluate_body(b.offset + b.span);
+      auto& corners = body_corners_[i];
+      corners[0] = evaluate_body(b.offset);
+      corners[1] = b.span.isZero(0) ? corners[0] : evaluate_body(b.offset + b.span);
+      corners[2] = corners[0];
+      corners[3] = corners[1];
+      if (!b.opening_span.isZero(0)) {
+        corners[2] = evaluate_body(b.offset + b.opening_span);
+        corners[3] = b.span.isZero(0) ? corners[2]
+                                      : evaluate_body(b.offset + b.span + b.opening_span);
+      }
     }
   if (config_.inter_arm.enabled && exchange && exchange->publish_read) {
     PeerSnapshot own;
@@ -275,12 +283,12 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
     own.acceleration_limit = config_.point_acceleration_limit;
     own.valid = own.count > 0 && own.count <= kMaxPoints;
     for (int i = 0; i < own.count; ++i) {
-      const auto& p = bodies_[i];
+      const auto& p = body_corners_[i][0];
+      const auto& corners = body_corners_[i];
       own.spheres[i] = {p.position, p.velocity, body_radii_[i], config_.body_spheres[i].frame + 1,
-                        config_.uses_body_volumes ? (body_ends_[i].position - p.position).eval()
-                                                   : Eigen::Vector3d::Zero().eval()};
+                        corners[1].position - p.position, corners[2].position - p.position};
       own.valid &= p.position.allFinite() && p.velocity.allFinite() &&
-                   own.spheres[i].span.allFinite();
+                   own.spheres[i].span.allFinite() && own.spheres[i].opening_span.allFinite();
     }
     peer = exchange->publish_read(exchange->context, own);
     now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch())
@@ -303,15 +311,15 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
     for (const auto& p : config_.points)
       evaluate(p);
   if (config_.self_collision.enabled || config_.inter_arm.enabled ||
-      (config_.table.enabled && config_.uses_body_volumes))
+      ((config_.table.enabled || config_.platform.enabled) && config_.uses_body_volumes))
     for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
       const auto dynamics = [&](PointKinematics& p) {
         p.torque_map = mass_.solve(p.jacobian.transpose()).transpose();
         p.drift_acceleration = p.acceleration_bias + p.jacobian * drift;
       };
-      dynamics(bodies_[i]);
+      dynamics(body_corners_[i][0]);
       if (config_.uses_body_volumes)
-        dynamics(body_ends_[i]);
+        dynamics(body_corners_[i][1]);
     }
   timing.next(constraints_us);
   for (int j = 0; j < 7; ++j) {
@@ -346,34 +354,64 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
   if (config_.table.enabled) {
     const auto table_endpoint = [&](const PointKinematics& p, double radius) {
       const auto& c = config_.table;
-      const double h = p.position.z() - c.height - radius - c.clearance;
-      const double hdot = p.velocity.z();
+      const auto& normal = config_.table_normal;
+      const double h = normal.dot(p.position) - c.height - radius - c.clearance;
+      const double hdot = normal.dot(p.velocity);
       return collision_row(
-          -p.torque_map.row(2).transpose(),
-          p.drift_acceleration.z() + (c.alpha1 + c.alpha2) * hdot + c.alpha1 * c.alpha2 * h,
-          Family::table, c, h, hdot + c.alpha1 * h, p.jacobian.row(2).transpose(), nullptr);
+          -p.torque_map.transpose() * normal,
+          normal.dot(p.drift_acceleration) + (c.alpha1 + c.alpha2) * hdot + c.alpha1 * c.alpha2 * h,
+          Family::table, c, h, hdot + c.alpha1 * h, p.jacobian.transpose() * normal, nullptr);
     };
     if (config_.uses_body_volumes) {
       for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
         const auto& volume = config_.body_spheres[i];
-        if (!volume.used_for_capsule_table())
+        if (!volume.used_for_capsule_table(config_.table_include_link1))
           continue;
-        if (volume.opening_axis.isZero(0)) {
-          if (!table_endpoint(bodies_[i], body_radii_[i]) ||
-              (!volume.span.isZero(0) && !table_endpoint(body_ends_[i], body_radii_[i])))
-            return set_;
-          continue;
-        }
-        const auto endpoints = table_volume_endpoints(volume, m, config_);
-        for (int endpoint = 0; endpoint < endpoints.count; ++endpoint)
-          if (!table_endpoint(workspace->evaluate(endpoints.points[endpoint]), volume.radius))
-            return set_;
+        const auto& corners = body_corners_[i];
+        const int length_count = volume.span.isZero(0) ? 1 : 2;
+        const int width_count = volume.opening_axis.isZero(0) ? 1 : 2;
+        for (int w = 0; w < width_count; ++w)
+          for (int l = 0; l < length_count; ++l)
+            if (!table_endpoint(corners[2 * w + l], volume.radius))
+              return set_;
       }
     } else {
       for (const auto& capsule : config_.capsules)
         for (int endpoint = 0; endpoint < 2; ++endpoint)
           if (!table_endpoint(points_[index++], capsule.radius))
             return set_;
+    }
+  }
+  if (config_.platform.enabled) {
+    const auto platform_endpoint = [&](const PointKinematics& p, double radius) {
+      const auto& c = config_.platform;
+      const double horizontal_margin = radius + c.clearance;
+      if (p.position.x() < c.x_min-horizontal_margin ||
+          p.position.x() > c.x_max+horizontal_margin ||
+          p.position.y() < c.y_min-horizontal_margin ||
+          p.position.y() > c.y_max+horizontal_margin)
+        return true;
+      const double h = p.position.z() - c.height - radius - c.clearance;
+      const double hdot = p.velocity.z();
+      return collision_row(
+          -p.torque_map.row(2).transpose(),
+          p.drift_acceleration.z() + (c.alpha1 + c.alpha2) * hdot + c.alpha1 * c.alpha2 * h,
+          Family::platform, c, h, hdot + c.alpha1 * h,
+          p.jacobian.row(2).transpose(), nullptr);
+    };
+    if (config_.uses_body_volumes) {
+      for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
+        const auto& volume = config_.body_spheres[i];
+        if (!volume.used_for_capsule_table(config_.table_include_link1))
+          continue;
+        const auto& corners = body_corners_[i];
+        const int length_count = volume.span.isZero(0) ? 1 : 2;
+        const int width_count = volume.opening_axis.isZero(0) ? 1 : 2;
+        for (int w = 0; w < width_count; ++w)
+          for (int l = 0; l < length_count; ++l)
+            if (!platform_endpoint(corners[2 * w + l], volume.radius))
+              return set_;
+      }
     }
   }
   if (config_.obstacles.enabled)
@@ -394,14 +432,20 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
   std::array<GroupBounds, kFrames + 1> capsule_groups{};
   if (config_.uses_body_volumes && (config_.self_collision.enabled || config_.inter_arm.enabled)) {
     const Vec7 boxmax = bounds->lower.cwiseAbs().cwiseMax(bounds->upper.cwiseAbs());
-    for (size_t i = 0; i < config_.body_spheres.size(); ++i)
-      for (const auto* p : {&bodies_[i], &body_ends_[i]}) {
-        double map = 0;
-        for (int j = 0; j < 7; ++j)
-          map += p->torque_map.col(j).norm() * boxmax[j];
-        capsule_groups[config_.body_spheres[i].frame + 1].include(
-            p->position, p->velocity, body_radii_[i], map, p->drift_acceleration.norm());
-      }
+    for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
+      const auto& volume = config_.body_spheres[i];
+      const int length_count = volume.span.isZero(0) ? 1 : 2;
+      const int width_count = volume.opening_axis.isZero(0) ? 1 : 2;
+      for (int w = 0; w < width_count; ++w)
+        for (int l = 0; l < length_count; ++l) {
+          const auto& p = body_corners_[i][2 * w + l];
+          double map = 0;
+          for (int j = 0; j < 7; ++j)
+            map += p.torque_map.col(j).norm() * boxmax[j];
+          capsule_groups[volume.frame + 1].include(
+              p.position, p.velocity, body_radii_[i], map, p.drift_acceleration.norm());
+        }
+    }
   }
   if (config_.self_collision.enabled) {
     const auto& c = config_.self_collision;
@@ -415,14 +459,15 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
       const int i = indices.first, j = indices.second;
       const auto& a = config_.body_spheres[i];
       const auto& b = config_.body_spheres[j];
-      const auto& p = bodies_[i];
-      const auto& q = bodies_[j];
-      const bool have_span = config_.uses_body_volumes && (!a.span.isZero(0) || !b.span.isZero(0));
+      const auto& p = body_corners_[i][0];
+      const auto& q = body_corners_[j][0];
+      const bool have_span = config_.uses_body_volumes && (!a.span.isZero(0) || !b.span.isZero(0) ||
+                               !a.opening_axis.isZero(0) || !b.opening_axis.isZero(0));
       const auto& pruning = skip[a.frame + 1][b.frame + 1];
       if (have_span ? pruning.capsules : pruning.spheres)
         continue;
       if (have_span) {
-        if (!capsule_row(p, body_ends_[i], q, body_ends_[j],
+        if (!capsule_row(body_corners_[i], body_corners_[j],
                          body_radii_[i] + body_radii_[j] + c.clearance, Family::self_collision, c,
                          bounds))
           return set_;
@@ -449,7 +494,7 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
       const int ends =
           config_.uses_body_volumes && !config_.body_spheres[i].span.isZero(0) ? 2 : 1;
       for (int endpoint = 0; endpoint < ends; ++endpoint) {
-        const auto& p = endpoint ? body_ends_[i] : bodies_[i];
+        const auto& p = endpoint ? body_corners_[i][1] : body_corners_[i][0];
         for (int axis = 0; axis < 3; ++axis)
           for (double sign : {-1., 1.}) {
             const Vec7 g = sign * p.torque_map.row(axis).transpose();
@@ -492,8 +537,9 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
     for (int j = 0; j < peer->count; ++j) {
       const auto& q = peer->spheres[j];
       if (!q.position.allFinite() || !q.velocity.allFinite() || !q.span.allFinite() ||
-          (!config_.uses_body_volumes && !q.span.isZero(0)) || !std::isfinite(q.radius) ||
-          q.radius <= 0) {
+          !q.opening_span.allFinite() ||
+          (!config_.uses_body_volumes && (!q.span.isZero(0) || !q.opening_span.isZero(0))) ||
+          !std::isfinite(q.radius) || q.radius <= 0) {
         set_.status = Status::invalid_model;
         return set_;
       }
@@ -506,6 +552,11 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
         const int group = std::clamp(q.group, 0, kFrames);
         peer_groups[group].include(q.position, Eigen::Vector3d::Zero(), q.radius);
         peer_groups[group].include(q.position + q.span, Eigen::Vector3d::Zero(), q.radius);
+        if (!q.opening_span.isZero(0)) {
+          peer_groups[group].include(q.position + q.opening_span, Eigen::Vector3d::Zero(), q.radius);
+          peer_groups[group].include(q.position + q.span + q.opening_span,
+                                     Eigen::Vector3d::Zero(), q.radius);
+        }
       }
       if (group_pruning_)
         for (int i = 0; i <= kFrames; ++i)
@@ -517,16 +568,20 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
           const auto& remote = peer->spheres[j];
           const auto& pruning =
               skip[config_.body_spheres[i].frame + 1][std::clamp(remote.group, 0, kFrames)];
-          const bool have_span = !config_.body_spheres[i].span.isZero(0) || !remote.span.isZero(0);
+          const auto& own = config_.body_spheres[i];
+          const bool have_span = !own.span.isZero(0) || !own.opening_axis.isZero(0) ||
+                                 !remote.span.isZero(0) || !remote.opening_span.isZero(0);
           if (have_span ? pruning.capsules : pruning.spheres) {
             ++group_pruned_pairs;
             continue;
           }
           ++evaluated_peer_pairs;
-          PointKinematics q, end;
-          q.position = remote.position;
-          end.position = remote.position + remote.span;
-          if (!capsule_row(bodies_[i], body_ends_[i], q, end,
+          VolumeCorners peer_corners{};
+          peer_corners[0].position = remote.position;
+          peer_corners[1].position = remote.position + remote.span;
+          peer_corners[2].position = remote.position + remote.opening_span;
+          peer_corners[3].position = remote.position + remote.span + remote.opening_span;
+          if (!capsule_row(body_corners_[i], peer_corners,
                            body_radii_[i] + remote.radius + c.clearance, Family::inter_arm, c,
                            bounds))
             return set_;
@@ -538,7 +593,7 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
         if (group_pruning_) {
           const Vec7 boxmax = bounds->lower.cwiseAbs().cwiseMax(bounds->upper.cwiseAbs());
           for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
-            const auto& p = bodies_[i];
+            const auto& p = body_corners_[i][0];
             double map = 0;
             for (int j = 0; j < 7; ++j)
               map += p.torque_map.col(j).norm() * boxmax[j];
@@ -557,7 +612,7 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
                                            config_.inter_arm_activation(), 0, 0, 0);
         }
         for (size_t i = 0; i < config_.body_spheres.size(); ++i) {
-          const auto& p = bodies_[i];
+          const auto& p = body_corners_[i][0];
           for (int j = 0; j < peer->count; ++j) {
             const auto& q = peer->spheres[j];
             const int group = q.group >= 0 && q.group <= kFrames ? q.group : 0;
@@ -603,12 +658,15 @@ const ConstraintSet& ConstraintBuilder::build(const ModelView& m, double dt, uin
   }
   return set_;
 }
-bool ConstraintBuilder::capsule_row(const PointKinematics& a, const PointKinematics& b,
-                                    const PointKinematics& p, const PointKinematics& q,
+bool ConstraintBuilder::capsule_row(const VolumeCorners& own, const VolumeCorners& other,
                                     double radius, Family family, const FamilyConfig& c,
                                     const TorqueBounds* bounds) noexcept {
-  const Eigen::Vector3d u = b.position - a.position, v = q.position - p.position;
-  if (u.isZero(0) && v.isZero(0)) {
+  const auto& a = own[0];
+  const auto& p = other[0];
+  const Eigen::Vector3d u = own[1].position - a.position, v = other[1].position - p.position;
+  const Eigen::Vector3d x = own[2].position - a.position, y = other[2].position - p.position;
+  const bool swept = !x.isZero(0) || !y.isZero(0);
+  if (!swept && u.isZero(0) && v.isZero(0)) {
     const Eigen::Vector3d d = a.position - p.position, velocity = a.velocity - p.velocity;
     const double h = d.squaredNorm() - radius * radius, hd = 2 * d.dot(velocity);
     const double bias =
@@ -618,6 +676,46 @@ bool ConstraintBuilder::capsule_row(const PointKinematics& a, const PointKinemat
                          hd + c.alpha1 * h, 2 * (a.jacobian - p.jacobian).transpose() * d, bounds);
   }
   Eigen::Vector3d normal = segment_separation(a.position, u, p.position, v);
+  if (swept) {
+    // Find a separating direction for the two swept centerlines. The corner
+    // inequalities below certify the gap along the chosen direction.
+    const std::array<Eigen::Vector3d, 4> axes{u, x, -v, -y};
+    std::array<double, 4> positions{.5, .5, .5, .5};
+    std::array<double, 4> inverse_lengths{};
+    normal = a.position - p.position;
+    for (size_t i = 0; i < axes.size(); ++i) {
+      normal += positions[i] * axes[i];
+      const double length = axes[i].squaredNorm();
+      inverse_lengths[i] = length > 1e-20 ? 1. / length : 0.;
+    }
+    for (int pass = 0; pass < 12; ++pass)
+      for (size_t i = 0; i < axes.size(); ++i) {
+        const double next = std::clamp(positions[i] - axes[i].dot(normal) * inverse_lengths[i],
+                                       0., 1.);
+        normal += (next - positions[i]) * axes[i];
+        positions[i] = next;
+      }
+    Eigen::Vector3d own_low = a.position, own_high = a.position;
+    Eigen::Vector3d peer_low = p.position, peer_high = p.position;
+    for (int i = 1; i < 4; ++i) {
+      own_low = own_low.cwiseMin(own[i].position);
+      own_high = own_high.cwiseMax(own[i].position);
+      peer_low = peer_low.cwiseMin(other[i].position);
+      peer_high = peer_high.cwiseMax(other[i].position);
+    }
+    const Eigen::Vector3d box_normal =
+        (own_low - peer_high).cwiseMax(0.) - (peer_low - own_high).cwiseMax(0.);
+    // The box direction also preserves the lower bound used by group pruning.
+    double support_gap = 0.;
+    if (normal.squaredNorm() >= 1e-20) {
+      normal.normalize();
+      support_gap = normal.dot(a.position - p.position);
+      for (const auto& axis : axes)
+        support_gap += std::min(0., normal.dot(axis));
+    }
+    if (box_normal.norm() > std::max(0., support_gap))
+      normal = box_normal;
+  }
   if (normal.squaredNorm() < 1e-20) {
     // A crossing centerline has no unique outward normal. Choose a separating
     // direction perpendicular to the axes so recovery still has a direction.
@@ -628,25 +726,23 @@ bool ConstraintBuilder::capsule_row(const PointKinematics& a, const PointKinemat
     }
   }
   normal.normalize();
-  // The projected gap lower-bounds separation along this fixed normal.
-  // Checking the endpoint combinations covers the whole segments, including
-  // switches of closest points and parallel side-on configurations.
-  for (const auto* own : {&a, &b}) {
-    for (const auto* other : {&p, &q}) {
-      const double h = normal.dot(own->position - other->position) - radius;
-      const double hd = normal.dot(own->velocity - other->velocity);
-      const double bias = normal.dot(own->drift_acceleration - other->drift_acceleration);
-      const Vec7 gradient = (own->jacobian - other->jacobian).transpose() * normal;
-      if (!collision_row(-(own->torque_map - other->torque_map).transpose() * normal,
-                         bias + (c.alpha1 + c.alpha2) * hd + c.alpha1 * c.alpha2 * h, family, c, h,
-                         hd + c.alpha1 * h, gradient, bounds))
-        return false;
-      if (v.isZero(0))
-        break;
-    }
-    if (u.isZero(0))
-      break;
-  }
+  // Every point in a swept centerline is a convex combination of its
+  // corners. Test their kinematics at the current separating normal.
+  for (int w = 0; w < (x.isZero(0) ? 1 : 2); ++w)
+    for (int l = 0; l < (u.isZero(0) ? 1 : 2); ++l)
+      for (int j = 0; j < (y.isZero(0) ? 1 : 2); ++j)
+        for (int k = 0; k < (v.isZero(0) ? 1 : 2); ++k) {
+          const auto& local = own[2 * w + l];
+          const auto& peer = other[2 * j + k];
+          const double h = normal.dot(local.position - peer.position) - radius;
+          const double hd = normal.dot(local.velocity - peer.velocity);
+          const double bias = normal.dot(local.drift_acceleration - peer.drift_acceleration);
+          const Vec7 gradient = (local.jacobian - peer.jacobian).transpose() * normal;
+          if (!collision_row(-(local.torque_map - peer.torque_map).transpose() * normal,
+                             bias + (c.alpha1 + c.alpha2) * hd + c.alpha1 * c.alpha2 * h, family,
+                             c, h, hd + c.alpha1 * h, gradient, bounds))
+            return false;
+        }
   return true;
 }
 bool ConstraintBuilder::collision_row(const Vec7& g, double bound, Family family,

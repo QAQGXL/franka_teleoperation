@@ -5,7 +5,12 @@
 namespace teleop_gripper {
 enum class HandOperation { none, calibrate, close, open, stop };
 enum class HandState { unknown, open, stopped, closed, holding };
+#ifdef TELEOP_BUILD_FR3
+// Both FR3 Hands reported roughly 25–27 micrometres above maximum after homing.
+inline constexpr double kWidthReadbackTolerance = 5e-5;
+#else
 inline constexpr double kWidthReadbackTolerance = 1e-5;
+#endif
 bool valid_hand_feedback(double width, double maximum_width) noexcept;
 // Positive means inward/close for either hand. Joystick deflection selects a
 // direction only; speed is fixed and finger travel depends on held duration.

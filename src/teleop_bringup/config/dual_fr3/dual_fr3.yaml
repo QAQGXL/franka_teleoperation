@@ -1,0 +1,59 @@
+# Combined runtime. Profile settings are loaded first, then local and per-arm overrides.
+# The hardware backend opens the configured connections. Hand startup performs calibration.
+pipeline:
+  mode: dual  # Choices: single, dual.
+  backend: hardware  # Choices: mock, hardware.
+  start_bridge: true
+  start_mapper: true
+  start_controller: true
+  start_hand: true
+  homing_enabled: true  # Allows an explicit Quest home request. Startup holds measured joints.
+  recording_enabled: true
+quest:
+  config_file: package://quest_teleop/config/dual_fr3/quest.yaml
+  bridge:
+    listen_port: 45454
+arms:
+  fr3_left:
+    robot_ip: 192.168.3.102
+    namespace: /fr3_left
+    base_frame: fr3_left/fr3v2_link0
+    controller: left  # Choices: left, right. Assign one of each in dual mode.
+    reference_to_robot_xyzw: [0.0, 0.0, 1.0, 0.0]
+    translation_scale: 0.75
+    rotation_scale: 0.33
+  fr3_right:
+    robot_ip: 192.168.3.101
+    namespace: /fr3_right
+    base_frame: fr3_right/fr3v2_link0
+    controller: right  # Choices: left, right. Assign one of each in dual mode.
+    reference_to_robot_xyzw: [0.0, 0.0, 0.0, 1.0]
+    translation_scale: 0.75
+    rotation_scale: 0.33
+controller:
+  config_file: package://teleop_controllers/config/dual_fr3/controllers.yaml
+  dynamics_model_file: package://teleop_controllers/config/dual_fr3/fr3v2.urdf
+  cartesian_control_law: cartesian_tracking  # Choices: cartesian_tracking, inverse_dynamics.
+  torque_limit_scale: 0.35
+  torque_rate_limit_scale: 0.35
+  # Upper arms and forearms lie in the floor plane at base height. Tools face the table.
+  home_joint_position: [0.0, -1.32, 0.0, -2.24, 1.570796327, 1.570796327, 0.766101]
+hand:
+  config_file: package://teleop_gripper/config/dual_fr3/gripper.yaml
+  cable_diameter_m: 0.01
+  cable_diameter_tolerance_m: 0.0099
+  grasp_force_n: 30.0
+cbf:
+  enabled: true
+  config_file: package://cbf_safety_filter/config/dual_fr3/cbf.yaml
+  hardware_mode: filtered  # Choices: shadow, filtered. Required if enabled on hardware.
+recording:
+  config_file: package://recording/config/dual_fr3/recording.yaml
+  mode: menu  # Choices: menu, continuous.
+  include_default_topics: true
+  topics: []
+  output_root: /ws/teleop_data/dual_fr3/
+arm_settings:
+  fr3_right:
+    controller:
+      home_joint_position: [0.0, -1.32, 0.0, -2.24, -1.570796327, 1.570796327, 0.804695]

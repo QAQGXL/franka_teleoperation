@@ -20,8 +20,9 @@ attachment including its mounting screw weighs approximately **5 g**, the mount
 is the metal finger's **gripping face**, and the tip extends away from the Hand,
 parallel to the original finger, approximately **72 mm from screw to tip**.
 
-The single-arm YAML and both arms in the dual YAML use `panda_umi.urdf` for
-dynamics. Their CBF profiles select geometry that includes the UMI attachments.
+The single Panda and the left Panda in the dual launch use `panda_umi.urdf` for
+dynamics and CBF geometry that includes the UMI attachments. The right Panda
+in the dual launch uses `panda_oscbf.urdf` and stock finger collision capsules.
 Generic standalone controller defaults retain the stock asset. Select
 `panda_umi.urdf` in a standalone profile for a Hand fitted with these attachments.
 

@@ -16,8 +16,8 @@ from scipy.spatial.transform import Rotation
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "src/teleop_controllers/config/panda_umi.urdf"
 DUAL_CONFIG = ROOT / "src/cbf_safety_filter/config/dual_panda/cbf.yaml"
+PANDA_RUNTIME = ROOT / "src/teleop_bringup/config/dual_panda/dual_panda.yaml"
 REPLAY = ROOT / "log/commissioning/2026-11-09-fingers-avoidance"
 ASSETS = ROOT / "log/commissioning/2026-11-06-oscbf-model/sources/oscbf-6082329f8e1d61ee8e875a63a5cd80a14d513e12/oscbf/assets/franka_panda"
 
@@ -112,8 +112,44 @@ def capsule_mesh(a, b, radius):
     return np.asarray(vertices), np.asarray(faces)
 
 
+def forward_kinematics(robot, prefix, root_link):
+    joints = []
+    for joint in robot.findall("joint"):
+        joints.append(dict(name=joint.get("name"), parent=joint.find("parent").get("link"),
+                           child=joint.find("child").get("link"), type=joint.get("type"),
+                           origin=transform(joint.find("origin")),
+                           axis=np.fromstring(joint.find("axis").get("xyz"), sep=" ") if joint.find("axis") is not None else np.array([0., 0., 1.])))
+    def fk(q):
+        links = {root_link: np.eye(4)}
+        pending = list(joints)
+        while pending:
+            progressed = False
+            for joint in pending[:]:
+                if joint["parent"] not in links:
+                    continue
+                local = joint["origin"].copy()
+                if joint["type"] == "revolute":
+                    turn = np.eye(4)
+                    turn[:3, :3] = Rotation.from_rotvec(joint["axis"] * q[int(joint["name"].removeprefix(prefix + "joint")) - 1]).as_matrix()
+                    local = local @ turn
+                links[joint["child"]] = links[joint["parent"]] @ local
+                pending.remove(joint)
+                progressed = True
+            if not progressed:
+                raise ValueError("disconnected URDF")
+        ee = links[prefix + "link8"] @ transform(ET.fromstring('<origin xyz="0 0 .1034" rpy="0 0 -0.7853981633974483"/>'))
+        frames = [links[f"{prefix}link{i}"] for i in range(1, 8)] + [links[prefix + "link8"], ee]
+        return links, frames
+
+    return fk
+
+
 def build_scene(side):
-    robot = ET.parse(MODEL).getroot()
+    runtime = yaml.safe_load(PANDA_RUNTIME.read_text())
+    controller = dict(runtime["controller"])
+    controller.update(runtime.get("arm_settings", {}).get(f"panda_{side}", {}).get("controller", {}))
+    model_path = ROOT / "src" / controller["dynamics_model_file"].removeprefix("package://")
+    robot = ET.parse(model_path).getroot()
     config = yaml.safe_load(DUAL_CONFIG.read_text())
     geometry_path = DUAL_CONFIG.parent / config["geometry"]["files_by_controller"][side]
     geometry = yaml.safe_load(geometry_path.read_text())
@@ -121,12 +157,6 @@ def build_scene(side):
     umi = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(umi)
     settings, _, _, _, _, _, box_lower, box_upper, _ = umi.properties()
-    joints = []
-    for joint in robot.findall("joint"):
-        joints.append(dict(name=joint.get("name"), parent=joint.find("parent").get("link"),
-                           child=joint.find("child").get("link"), type=joint.get("type"),
-                           origin=transform(joint.find("origin")),
-                           axis=np.fromstring(joint.find("axis").get("xyz"), sep=" ") if joint.find("axis") is not None else np.array([0., 0., 1.])))
     meshes, drawables = {}, []
     for link in robot.findall("link"):
         name = link.get("name")
@@ -152,34 +182,14 @@ def build_scene(side):
                                   side=1 if name in ["panda_leftfinger", "panda_umi_leftfinger"] else
                                   (-1 if name in ["panda_rightfinger", "panda_umi_rightfinger"] else 0), colour=colour))
 
-    def fk(q):
-        links = {"panda_link0": np.eye(4)}
-        pending = list(joints)
-        while pending:
-            progressed = False
-            for joint in pending[:]:
-                if joint["parent"] not in links:
-                    continue
-                local = joint["origin"].copy()
-                if joint["type"] == "revolute":
-                    turn = np.eye(4)
-                    turn[:3, :3] = Rotation.from_rotvec(joint["axis"] * q[int(joint["name"].replace("panda_joint", "")) - 1]).as_matrix()
-                    local = local @ turn
-                links[joint["child"]] = links[joint["parent"]] @ local
-                pending.remove(joint)
-                progressed = True
-            if not progressed:
-                raise ValueError("disconnected URDF")
-        ee = links["panda_link8"] @ transform(ET.fromstring('<origin xyz="0 0 .1034" rpy="0 0 -0.7853981633974483"/>'))
-        frames = [links[f"panda_link{i}"] for i in range(1, 8)] + [links["panda_link8"], ee]
-        return links, frames
+    fk = forward_kinematics(robot, "panda_", "panda_link0")
 
     def recorded(trial, cycle):
         data = np.fromfile(REPLAY / trial / "recorded-input.bin", dtype="<f8", offset=24).reshape(-1, 54)
         row = data[np.flatnonzero(data[:, 0] == cycle)[0]]
         return row[2:9], row[45:48], row[48:52]
 
-    home = yaml.safe_load((ROOT / "src/teleop_bringup/config/dual_panda/dual_panda.yaml").read_text())["controller"]["home_joint_position"]
+    home = controller["home_joint_position"]
     choices = [("Configured home", home, None),
                ("Recorded first table correction · cycle 39366", *recorded("contact", 39366)[:1], recorded("contact", 39366)[1:]),
                ("Recorded closest table state · cycle 45918", *recorded("contact", 45918)[:1], recorded("contact", 45918)[1:]),
@@ -230,6 +240,85 @@ def build_scene(side):
                 geometry_source=str(geometry_path.relative_to(ROOT)))
 
 
+def stl_mesh(path):
+    dtype = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
+    triangles = np.frombuffer(path.read_bytes(), dtype=dtype, offset=84)
+    vertices = triangles["corners"].reshape(-1, 3)
+    corners = np.column_stack((vertices, np.repeat(triangles["normal"], 3, axis=0)))
+    samples, indices = np.unique(corners.astype("<f4"), axis=0, return_inverse=True)
+    return dict(samples=base64.b64encode(samples.tobytes()).decode("ascii"),
+                indices=base64.b64encode(indices.astype("<u4").tobytes()).decode("ascii"),
+                triangles=len(triangles))
+
+
+def box_mesh(size):
+    vertices = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
+    faces = [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+             [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]]
+    return dict(vertices=vertices * size / 2, faces=faces)
+
+
+def build_fr3(description, urdf):
+    robot = ET.parse(urdf).getroot()
+    fk = forward_kinematics(robot, "fr3v2_", "base")
+    meshes, drawables = {}, []
+    for link in robot.findall("link"):
+        name = link.get("name")
+        if name.endswith("_sc"):
+            continue
+        for index, collision in enumerate(link.findall("collision")):
+            key = f"{name}_{index}"
+            mesh, box = collision.find("geometry/mesh"), collision.find("geometry/box")
+            if mesh is not None:
+                path = mesh.get("filename").removeprefix("package://franka_description/")
+                meshes[key] = stl_mesh(description / path)
+            elif box is not None:
+                meshes[key] = box_mesh(np.fromstring(box.get("size"), sep=" "))
+            else:
+                raise ValueError(f"Unsupported FR3 collision geometry on {name}")
+            side = int(name.endswith("leftfinger")) - int(name.endswith("rightfinger"))
+            drawables.append(dict(key=key, link=name, origin=transform(collision.find("origin")),
+                                  side=side, colour=[.59, .64, .71]))
+
+    config_path = DUAL_CONFIG.parent.parent / "dual_fr3/cbf.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    runtime = yaml.safe_load((ROOT / "src/teleop_bringup/config/dual_fr3/dual_fr3.yaml").read_text())
+    arms = {}
+    for side in ("left", "right"):
+        path = config_path.parent / config["geometry"]["files_by_controller"][side]
+        geometry = yaml.safe_load(path.read_text())
+        xyz_xyzw = geometry["world_from_base_xyz_xyzw"]
+        base = np.eye(4)
+        base[:3, :3] = Rotation.from_quat(xyz_xyzw[3:]).as_matrix()
+        base[:3, 3] = xyz_xyzw[:3]
+        controller = dict(runtime["controller"])
+        controller.update(runtime.get("arm_settings", {}).get(f"fr3_{side}", {}).get("controller", {}))
+        home = controller["home_joint_position"]
+        links, frames = fk(home)
+        pose = dict(label="Configured home", q=home, frames=[base @ frame for frame in frames],
+                    matrices=[base @ links[d["link"]] @ d["origin"] for d in drawables],
+                    hand=base @ links["fr3v2_hand"])
+        counts, primitives = {}, []
+        for body in geometry["body_volumes"]:
+            group = body["group"]
+            counts[group] = counts.get(group, 0) + 1
+            label = {0: "Base", 8: "Hand housing", 9: "Left stock finger", 10: "Right stock finger"}.get(
+                group, f"Link {group}")
+            if group >= 9:
+                label += " · mount" if counts[group] == 1 else " · tip"
+            vertices, faces = capsule_mesh(body["offset"], body.get("end", body["offset"]), body["radius_m"])
+            primitives.append(dict(frame=body["frame"], vertices=vertices, faces=faces,
+                                   label=label, added=False, table=group >= 1,
+                                   opening_axis=body.get("opening_axis"), colour=[.08, .63, .38]))
+        table = config["constraints"]["table"]
+        arms[side] = dict(base=base, poses=[pose], primitives=primitives,
+                          table_height=table["height_m"], table_normal=table["normal_world"],
+                          clearance=table["clearance_m"],
+                          inter_arm_clearance=config["constraints"]["inter_arm_collision"]["clearance_m"],
+                          geometry_source=str(path.relative_to(ROOT)))
+    return dict(meshes=meshes, drawables=drawables, arms=arms)
+
+
 def write_viewer(scene, out):
     def encode(value):
         if isinstance(value, np.ndarray):return np.round(value, 9).tolist()
@@ -242,14 +331,29 @@ def write_viewer(scene, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "docs/figures/collision_model")
+    parser.add_argument("--fr3-description", type=Path,
+                        help="Checkout of the pinned official franka_description")
+    parser.add_argument("--fr3-urdf", type=Path,
+                        help="Expanded fr3v2 Xacro with the stock Hand")
     args = parser.parse_args()
+    if (args.fr3_description is None) != (args.fr3_urdf is None):
+        parser.error("--fr3-description and --fr3-urdf must be supplied together")
+    if args.fr3_description is None:
+        # Keep the Panda-only regeneration workflow independent of the FR3 Xacro checkout.
+        shipped = ROOT / "docs/figures/collision_model/viewer.html"
+        _, _, data = shipped.read_text().partition('<script id="model-data" type="application/json">')
+        fr3 = json.loads(data.split("</script>", 1)[0])["fr3"]
+    else:
+        fr3 = build_fr3(args.fr3_description, args.fr3_urdf)
     args.output.mkdir(parents=True, exist_ok=True)
     arms = {side: build_scene(side) for side in ("left", "right")}
-    common = {key: arms["left"][key] for key in ("meshes", "drawables", "box_lower", "box_upper")}
+    meshes = {key: mesh for scene in arms.values() for key, mesh in scene.pop("meshes").items()}
+    common = {key: arms["left"][key] for key in ("box_lower", "box_upper")}
     for scene in arms.values():
         for key in common:
             del scene[key]
-    write_viewer(dict(**common, arms=arms), args.output)
+    write_viewer(dict(panda=dict(**common, meshes=meshes, arms=arms),
+                      fr3=fr3), args.output)
 
 
 if __name__ == "__main__":

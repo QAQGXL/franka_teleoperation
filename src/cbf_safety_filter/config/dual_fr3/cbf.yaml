@@ -1,0 +1,111 @@
+# Dual FR3 with a horizontal room plane expressed in the left base frame.
+robot:
+  model: fr3
+  joints: 7
+  gravity_command_convention: externally_gravity_compensated  # Required: externally_gravity_compensated.
+# The shipped body_volumes geometry requires bounded_recovery.
+# Bounded recovery applies to all constraint families.
+execution:
+  mode: synchronous  # Required: synchronous.
+  safety_torque_computation_method: native_qp  # Choices: projection, native_qp.
+  fallback_strategy: bounded_recovery  # Required: bounded_recovery.
+  max_constraints: 512
+  recovery_braking_gain_s_inv: 20.0
+  recovery_projection_sweeps: 6
+  max_filter_time_us: 800
+  max_callback_time_us: 800
+  analytic_nominal: true
+  max_model_age_us: 2000
+objective:
+  type: torque_deviation  # Required: torque_deviation. Minimizes weighted torque deviation from nominal.
+  # Positive weights w_j in 1/2 * sum_j w_j * (u_j - u_nominal,j)^2.
+  joint_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+qp:
+  formulation: hard  # Required: hard. The only supported formulation.
+solver:
+  backend: qpoases  # Choices: osqp, qpoases, piqp.
+  warm_start: true
+  osqp:
+    max_iterations: 100
+    absolute_tolerance: 1.0e-05
+    relative_tolerance: 1.0e-05
+  qpoases:
+    max_working_set_recalculations: 100
+    termination_tolerance: 1.0e-06
+  piqp:
+    max_iterations: 50
+    absolute_tolerance: 1.0e-06
+    relative_tolerance: 1.0e-06
+verification:
+  hard_row_tolerance: 1.0e-06
+constraints:
+  joint_position:
+    enabled: true
+    lower_limits_rad: [-2.3476, -1.5454, -2.4937, -2.7714, -2.5100, 0.7773, -2.7045]
+    upper_limits_rad: [2.3476, 1.5454, 2.4937, -0.4226, 2.5100, 4.2841, 2.7045]
+    safety_margin_rad: 0.1
+    alpha1: 10.0
+    alpha2: 10.0
+  joint_velocity:
+    enabled: true
+    maximum_limits_rad_s: [2.0, 1.0, 1.5, 1.25, 3.0, 1.5, 3.0]
+    safety_margin_rad_s: 0.1
+    alpha: 10.0
+  joint_acceleration:
+    enabled: true
+    limits_rad_s2: [10.0, 10.0, 10.0, 10.0, 10.0, 10.0, 10.0]
+  table:
+    enabled: true
+    height_m: -0.500  # Signed offset along normal_world.
+    normal_world: [0.0, -1.0, 0.0]
+    clearance_m: 0.0005
+    alpha1: 10.0
+    alpha2: 10.0
+  obstacles:
+    enabled: false
+    clearance_m: 0.05
+    alpha1: 10.0
+    alpha2: 10.0
+  self_collision:
+    enabled: true
+    clearance_m: 0.010
+    boundary_activation_m: 0.03
+    alpha1: 10.0
+    alpha2: 10.0
+  inter_arm_collision:
+    enabled: true
+    policy: independent  # Only supported policy.
+    clearance_m: 0.010
+    alpha1: 10.0
+    alpha2: 10.0
+    max_peer_age_us: 10000
+    max_peer_skew_us: 10000
+    point_speed_limit_m_s: 1.0
+    point_acceleration_limit_m_s2: 5.0
+    reference_activation_m: 0.03
+  singularity:
+    enabled: true
+    characteristic_length_m: 0.3
+    minimum_normalized_sigma: 0.025
+    alpha1: 10.0
+    alpha2: 10.0
+geometry:
+  files_by_controller:
+    left: geometry.left.yaml
+    right: geometry.right.yaml
+diagnostics:
+  enabled: true
+  record_constraint_residuals: true
+  record_computation_time: true
+failure_policy:
+  solver_failure: request_existing_protective_handling  # Required: request_existing_protective_handling.
+  infeasible_qp: request_existing_protective_handling  # Required: request_existing_protective_handling.
+  invalid_model: terminate_control  # Required: terminate_control.
+  deadline_overrun: request_existing_protective_handling  # Required: request_existing_protective_handling.

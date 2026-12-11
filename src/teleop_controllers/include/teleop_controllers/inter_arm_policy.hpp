@@ -14,8 +14,8 @@ inline bool valid_collision_snapshot(const cbf_safety_filter::PeerSnapshot& p) n
     return false;
   for (int i = 0; i < p.count; ++i)
     if (!p.spheres[i].position.allFinite() || !p.spheres[i].velocity.allFinite() ||
-        !p.spheres[i].span.allFinite() || !std::isfinite(p.spheres[i].radius) ||
-        p.spheres[i].radius <= 0)
+        !p.spheres[i].span.allFinite() || !p.spheres[i].opening_span.allFinite() ||
+        !std::isfinite(p.spheres[i].radius) || p.spheres[i].radius <= 0)
       return false;
   return true;
 }

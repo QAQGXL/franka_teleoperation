@@ -68,7 +68,7 @@ PC terminal 1, from the repository:
 cd ~/franka_teleoperation
 docker compose -f docker/compose.yaml run --rm --name quest-mapping-ros \
   panda-ros2 bash -lc \
-  'source /opt/ros/humble/setup.bash && source /ws/install/setup.bash &&
+  'source /opt/ros/humble/setup.bash && source /opt/teleop/install/setup.bash &&
    ros2 launch teleop_bringup robot_free.launch.py mock_measured_pose:=true'
 ```
 
@@ -82,7 +82,7 @@ PC terminal 2:
 ```bash
 docker exec -it quest-mapping-ros bash
 source /opt/ros/humble/setup.bash
-source /ws/install/setup.bash
+source /opt/teleop/install/setup.bash
 ros2 topic echo /panda_1/cartesian_teleop_command
 ```
 
